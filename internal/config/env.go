@@ -35,14 +35,41 @@ func (e *env) apply(cfg *Config) {
 	if value, ok := e.oneOf("LOG_FORMAT", FormatJSON, FormatText); ok {
 		cfg.Logger.Format = value
 	}
-	if value, ok := e.oneOf("SPEECH_PROVIDER", ProviderMock, ProviderYandex); ok {
+	if value, ok := e.oneOf("SPEECH_PROVIDER", ProviderMock, ProviderWhisper); ok {
 		cfg.Speech.Provider = value
+	}
+	if value, ok := e.str("SPEECH_BASE_URL"); ok {
+		cfg.Speech.BaseURL = value
+	}
+	if value, ok := e.str("SPEECH_MODEL"); ok {
+		cfg.Speech.Model = value
+	}
+	if value, ok := e.str("SPEECH_LANGUAGE"); ok {
+		cfg.Speech.Language = value
 	}
 	if value, ok := e.durationInRange("SPEECH_TIMEOUT", clientTimeoutRange.min, clientTimeoutRange.max); ok {
 		cfg.Speech.Timeout = value
 	}
-	if value, ok := e.oneOf("LLM_PROVIDER", ProviderMock, ProviderGigaChat); ok {
+	if value, ok := e.oneOf("LLM_PROVIDER", ProviderMock, ProviderLlamaCpp); ok {
 		cfg.LLM.Provider = value
+	}
+	if value, ok := e.str("LLM_BASE_URL"); ok {
+		cfg.LLM.BaseURL = value
+	}
+	if value, ok := e.str("LLM_MODEL"); ok {
+		cfg.LLM.Model = value
+	}
+	if value, ok := e.str("LLM_LANGUAGE"); ok {
+		cfg.LLM.Language = value
+	}
+	if value, ok := e.floatInRange("LLM_TEMPERATURE", temperatureMin, temperatureMax); ok {
+		cfg.LLM.Temperature = value
+	}
+	if value, ok := e.intInRange("LLM_MAX_TOKENS", maxTokensMin, maxTokensMax); ok {
+		cfg.LLM.MaxTokens = value
+	}
+	if value, ok := e.intInRange("LLM_CONTEXT_TOKENS", contextTokensMin, contextTokensMax); ok {
+		cfg.LLM.ContextTokens = value
 	}
 	if value, ok := e.durationInRange("LLM_TIMEOUT", clientTimeoutRange.min, clientTimeoutRange.max); ok {
 		cfg.LLM.Timeout = value
@@ -96,6 +123,27 @@ func (e *env) intInRange(key string, minValue, maxValue int) (int, bool) {
 
 	if value < minValue || value > maxValue {
 		e.fail(key, raw, fmt.Sprintf("вне диапазона [%d, %d]", minValue, maxValue))
+		return 0, false
+	}
+
+	return value, true
+}
+
+// floatInRange читает дробное число и проверяет диапазон.
+func (e *env) floatInRange(key string, minValue, maxValue float64) (float64, bool) {
+	raw, ok := e.str(key)
+	if !ok {
+		return 0, false
+	}
+
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		e.fail(key, raw, "не является числом (примеры: 0.2, 1)")
+		return 0, false
+	}
+
+	if value < minValue || value > maxValue {
+		e.fail(key, raw, fmt.Sprintf("вне диапазона [%g, %g]", minValue, maxValue))
 		return 0, false
 	}
 

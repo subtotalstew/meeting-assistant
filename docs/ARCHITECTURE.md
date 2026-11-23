@@ -11,9 +11,12 @@ flowchart TD
     SVC["internal/service<br/>сценарии, проверка прав"]
     DOM["internal/domain<br/>сущности, статусы, ошибки"]
     PG["internal/storage/postgres<br/>SQL, транзакции, миграции, claim"]
-    CLI2["internal/client/speech<br/>SpeechClient + mock"]
-    CLI3["internal/client/llm<br/>LLMClient + mock"]
+    CLI2["internal/client/speech<br/>SpeechClient + mock + whisper"]
+    CLI3["internal/client/llm<br/>LLMClient + mock + llamacpp"]
+    TR["internal/client/transport<br/>HTTP, ошибки, лимиты"]
     WK["internal/worker<br/>диспетчер, пул, обработка"]
+    ASR[("speaches / faster-whisper<br/>:8000/v1")]
+    LLMSRV[("llama-server + GGUF<br/>:8080/v1")]
 
     CLI --> SVC
     SVC --> DOM
@@ -22,14 +25,37 @@ flowchart TD
     WK -.->|QueueStore + Store| PG
     WK --> CLI2
     WK --> CLI3
+    CLI2 -.->|HTTP| TR
+    CLI3 -.->|HTTP| TR
+    CLI2 -->|"/v1/audio/transcriptions"| ASR
+    CLI3 -->|"/v1/chat/completions"| LLMSRV
     PG --> DOM
 ```
 
+```mermaid
+flowchart LR
+    WK2["worker.Processor"]
+    SC["speech.Client"]
+    LC["llm.Client"]
+    SM["speech.Mock"]
+    SW["speech.Whisper"]
+    LM["llm.Mock"]
+    LL["llm.LlamaCpp"]
+
+    WK2 --> SC
+    WK2 --> LC
+    SC -.->|SPEECH_PROVIDER=mock| SM
+    SC -.->|SPEECH_PROVIDER=whisper| SW
+    LC -.->|LLM_PROVIDER=mock| LM
+    LC -.->|LLM_PROVIDER=llamacpp| LL
+```
+
 Правило зависимостей: `cli → service → domain`, инфраструктура знает только про
-`domain`. Внешние пакеты (`pgx`, `goose`, `cobra`, `yaml`) живут в трёх местах —
+`domain`. Внешние пакеты (`pgx`, `goose`, `cobra`, `yaml`) живут только в
 `internal/cli`, `internal/storage/postgres` и `internal/config`. Поэтому
 `internal/domain`, `internal/service` и `internal/worker` читаются без знания
-библиотек.
+библиотек. Слой клиентов тоже инфраструктурный, но внешних зависимостей у него
+нет: только стандартная библиотека, `internal/client` и `internal/client/transport`.
 
 Интерфейсы объявлены на стороне потребителя:
 
@@ -41,8 +67,8 @@ flowchart TD
 | `TaskQueue` | `internal/service` | `*worker.Pool` |
 | `QueueStore` | `internal/worker` | `*postgres.Store` |
 | `Store` | `internal/worker` | `*postgres.Store` |
-| `SpeechClient` | `internal/client/speech` | `speech.Mock` |
-| `LLMClient` | `internal/client/llm` | `llm.Mock` |
+| `SpeechClient` | `internal/client/speech` | `speech.Mock`, `speech.Whisper` |
+| `LLMClient` | `internal/client/llm` | `llm.Mock`, `llm.LlamaCpp` |
 
 Два интерфейса пула отражают два пути постановки задачи: `TaskQueue` — быстрый
 путь внутри процесса (`load --wait` кладёт задачу в канал напрямую), `QueueStore` —
@@ -244,6 +270,23 @@ RETURNING t.meeting_id
 Решение о повторе принимает `client.IsTemporary`. В базу попадает человеческий
 текст («внешний сервис не ответил вовремя»), а подробности остаются в логах.
 
+Соответствие «событие → вид ошибки» задано один раз в `internal/client/transport`
+и общее для обоих клиентов:
+
+| Событие | `client.Error.Kind` |
+|---|---|
+| ошибка сборки запроса, пустой файл | `ErrInvalidRequest` |
+| `context.DeadlineExceeded`, `context.Canceled` | `ErrTimeout` (причина в `Unwrap`) |
+| отказ соединения, DNS, TLS, обрыв | `ErrUnavailable` |
+| 400, 401, 403, 404, 413, 422, 429 | `ErrRejected` |
+| 5xx и прочие статусы | `ErrUnavailable` |
+| 2xx с битым JSON | `ErrUnavailable` |
+| пустой текст в успешном ответе | `ErrRejected` |
+
+Тело ошибки ограничено 4 КиБ, успешный ответ — 8 МиБ: сообщение об ошибке
+попадает в лог, а в память не затягивается бесконечный поток. Повторов внутри
+клиента нет: повтор — осознанное решение пользователя (`retry <id>`).
+
 ### Прочие ошибки
 
 - `domain.ErrNotFound / ErrValidation / ErrInvalidTransition` — проверяются через
@@ -260,11 +303,74 @@ RETURNING t.meeting_id
 источника, все найденные проблемы возвращаются одной ошибкой. Пароль из `DB_DSN`
 редактируется перед попаданием в текст ошибки.
 
-## Тестовые реализации и заменяемость
+## Внешние клиенты
 
-`main.go` выбирает реализации по `SPEECH_PROVIDER` и `LLM_PROVIDER`. Рантайм
-поддерживает `mock`; для `yandex` и `gigachat` приложение завершается понятной
-ошибкой при старте, а не падает в глубине обработки. Добавление реального клиента
-не меняет ни `service`, ни `worker`: нужно объявить структуру с методами
-интерфейса (`Transcribe`/`Provider` или `Summarize`/`Answer`/`Provider`) и
-добавить ветку в `newSpeechClient`/`newLLMClient`.
+`main.go` выбирает реализации по `SPEECH_PROVIDER` и `LLM_PROVIDER`; ни
+`service`, ни `worker`, ни `domain` о конкретном провайдере не знают.
+
+| Провайдер | Реализация | Протокол | По умолчанию |
+|---|---|---|---|
+| `mock` | `speech.Mock`, `llm.Mock` | нет сети | да |
+| `whisper` | `speech.Whisper` | `POST {base_url}/audio/transcriptions` | — |
+| `llamacpp` | `llm.LlamaCpp` | `POST {base_url}/chat/completions` | — |
+
+`mock` остаётся умолчанием: тесты и демонстрация работают без моделей и сети.
+Неизвестное значение провайдера отсекает ещё конфигурация, поэтому до фабрики
+`newSpeechClient`/`newLLMClient` дело не доходит.
+
+### Провайдер в базе
+
+`Provider()` реальных клиентов включает модель: `whisper/<model>` и
+`llamacpp/<model>`. В `transcriptions.provider` и `summaries.provider` видно,
+какая модель дала результат, — это важно при смене GGUF или ASR-модели.
+
+### Speech: speaches / faster-whisper
+
+Клиент — тонкий адаптер OpenAI-совместимого ASR. Файл до 200 МиБ не читается в
+память: он уходит в `multipart/form-data` потоком через `io.Pipe`, поэтому
+часовая встреча не меняет потребление памяти процесса. MIME выбирается по
+расширению (`.ogg/.opus`, `.mp3`, `.wav`, `.m4a`, `.flac`). `vad_filter=false`
+передаётся всегда: с включённым VAD Whisper теряет пунктуацию, а распознавание
+на тестовом файле заняло 50 с вместо 18.
+
+### LLM: llama-server
+
+`LlamaCpp` работает с любым OpenAI-совместимым сервером: llama-server, Ollama,
+LM Studio, vLLM — меняется только `LLM_BASE_URL`. `context_tokens` — бюджет
+промпта на стороне клиента, а не управление сервером: размер контекста llama.cpp
+задаётся при запуске (`--ctx-size`), и в запросе его не поменять.
+
+```text
+Summarize
+  ├─ укладывается в бюджет ──▶ один запрос с полным промптом протокола
+  └─ нет ──▶ нарезка по абзацам → предложениям → жёстко по рунам
+             каждый фрагмент отдельным запросом → заметки
+             повторное сжатие заметок (до 3 раундов) → финальный протокол
+
+Answer
+  └─ контекст больше бюджета ──▶ оставляем начало (2/3) и конец (1/3)
+```
+
+Оценка объёма консервативная (`руны / 2` — завышение для русского BPE): лучше
+лишний фрагмент, чем ошибка переполнения контекста. Конец контекста
+сохраняется специально — `service.Ask` дописывает выжимку в конец, а решения
+и договорённости обычно находятся там. Запросы последовательные: llama-server
+запущен с `--parallel 1`, параллельность только создаст очередь. `LLM_TIMEOUT`
+покрывает весь `Summarize`, включая все фрагменты, а не один HTTP-вызов.
+
+### Ограничения живого стенда
+
+| Что | Факт |
+|---|---|
+| Модель LLM | Qwen3-Coder-30B-A3B IQ3_XXS, ~12 ГБ, `--ctx-size 62000` |
+| Модель ASR | `Systran/faster-whisper-large-v3`, int8 на GPU, ~3 ГБ |
+| VRAM | 16 ГБ на обе модели: работает, но запас небольшой |
+| Параллелизм | `WORKER_CONCURRENCY=1` — у llama-server `--parallel 1` |
+| Скорость | 89 с аудио → 18 с распознавания, протокол ~67 с |
+
+### Добавление провайдера
+
+Не меняет ни `service`, ни `worker`: нужно объявить структуру с методами
+интерфейса (`Transcribe`/`Provider` или `Summarize`/`Answer`/`Provider`),
+добавить константу в `config`, ветку в `newSpeechClient`/`newLLMClient`, поля
+в валидацию и таблицу README.

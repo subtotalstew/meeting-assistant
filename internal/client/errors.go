@@ -23,7 +23,7 @@ var (
 
 // Error — единый формат ошибки внешнего клиента.
 type Error struct {
-	// Provider — имя провайдера (mock, yandex, gigachat).
+	// Provider — имя провайдера (mock, whisper, llamacpp).
 	Provider string
 	// Op — операция: transcribe, summarize, answer.
 	Op string
