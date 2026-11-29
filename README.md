@@ -87,10 +87,19 @@ max_file_size: 209715200
 | `LOG_FORMAT` | `json` | `json` или `text` |
 | `SHUTDOWN_TIMEOUT` | `15s` | сколько ждём корректного завершения |
 | `AUTO_MIGRATE` | `true` | накатывать миграции при старте |
-| `SPEECH_PROVIDER` | `mock` | реализация speech-клиента: `mock` |
-| `SPEECH_TIMEOUT` | `60s` | таймаут одного вызова распознавания |
-| `LLM_PROVIDER` | `mock` | реализация LLM-клиента: `mock` |
-| `LLM_TIMEOUT` | `90s` | таймаут одного вызова модели |
+| `SPEECH_PROVIDER` | `mock` | реализация speech-клиента: `mock` или `whisper` |
+| `SPEECH_BASE_URL` | `http://127.0.0.1:8000/v1` | база OpenAI-совместимого ASR |
+| `SPEECH_MODEL` | `Systran/faster-whisper-large-v3` | модель на стороне ASR |
+| `SPEECH_LANGUAGE` | `ru` | подсказка языка распознавания |
+| `SPEECH_TIMEOUT` | `10m` | таймаут одного вызова распознавания |
+| `LLM_PROVIDER` | `mock` | реализация LLM-клиента: `mock` или `llamacpp` |
+| `LLM_BASE_URL` | `http://127.0.0.1:8080/v1` | база OpenAI-совместимого API (llama-server, Ollama, LM Studio) |
+| `LLM_MODEL` | `qwen3-coder` | alias модели на сервере |
+| `LLM_LANGUAGE` | `ru` | язык ответа модели |
+| `LLM_TEMPERATURE` | `0.2` | температура генерации (0–2) |
+| `LLM_MAX_TOKENS` | `1024` | максимум токенов ответа (1–8192) |
+| `LLM_CONTEXT_TOKENS` | `60000` | бюджет промпта; должен быть больше `max_tokens + 1024` |
+| `LLM_TIMEOUT` | `10m` | таймаут `summarize`/`chat` вместе со всеми частями длинной встречи |
 | `WORKER_CONCURRENCY` | `4` | сколько встреч обрабатывается одновременно (1–64) |
 | `WORKER_QUEUE_SIZE` | `64` | размер буфера между диспетчером и воркерами |
 | `TASK_TIMEOUT` | `10m` | предел на весь цикл обработки одной встречи |
@@ -189,6 +198,67 @@ meeting-assistant find "релиз" --user alice
 meeting-assistant chat "Когда релиз?" -m <id> --user alice
 ```
 
+## Локальные модели
+
+`mock` — провайдер по умолчанию: весь сценарий работает без сети и моделей.
+Реальные клиенты включаются только переменными окружения, код не меняется.
+
+```text
+load / chat
+    ├── speech.Client ─ whisper.go  ─HTTP─▶ speaches / faster-whisper (:8000)
+    └── llm.Client    ─ llamacpp.go ─HTTP─▶ llama-server + GGUF    (:8080)
+```
+
+Оба клиента — тонкие адаптеры OpenAI-совместимого API. `llamacpp` подходит и для
+Ollama (`http://127.0.0.1:11434/v1`), и для LM Studio: меняется только `LLM_BASE_URL`.
+
+### Speech: speaches в Docker
+
+```powershell
+docker run -d --name whisper --gpus all -p 8000:8000 `
+  -e WHISPER__INFERENCE_DEVICE=cuda `
+  -v whisper-cache:/home/ubuntu/.cache/huggingface `
+  ghcr.io/speaches-ai/speaches:latest-cuda
+
+# Скачать модель (обязательный шаг: без него будет 404)
+curl.exe -X POST http://127.0.0.1:8000/v1/models/Systran/faster-whisper-large-v3 `
+  -H "Content-Type: application/json" -d '{\"id\":\"Systran/faster-whisper-large-v3\"}'
+```
+
+Без GPU замените образ на `latest-cpu` и уберите `--gpus all` с переменной:
+faster-whisper пойдёт на CPU, таймаут стоит держать с запасом.
+
+### LLM: llama-server
+
+```powershell
+powershell -ExecutionPolicy Bypass -File G:\llm\start-qwen-coder.ps1
+curl.exe http://127.0.0.1:8080/v1/models
+```
+
+`LLM_MODEL` должен совпадать с `--alias` сервера. Сервер запущен с `--parallel 1`,
+поэтому имеет смысл `WORKER_CONCURRENCY=1`: иначе запросы встанут в очередь.
+
+### Включить реальные модели
+
+```powershell
+$env:SPEECH_PROVIDER = "whisper"
+$env:LLM_PROVIDER    = "llamacpp"
+$env:TASK_TIMEOUT    = "30m"
+$env:WORKER_CONCURRENCY = "1"
+
+.\bin\meeting-assistant.exe load .\meeting.ogg --user alice --wait
+.\bin\meeting-assistant.exe summary <id> --user alice
+.\bin\meeting-assistant.exe chat "Какие решения приняты?" -m <id> --user alice
+```
+
+В `transcriptions.provider` и `summaries.provider` сохраняется
+`whisper/<model>` и `llamacpp/<model>`, так что видно, какая модель дала результат.
+
+Длинная встреча не упирается в контекст: клиент режет транскрипцию на части,
+сжимает каждую отдельным запросом и делает финальный протокол по заметкам.
+Если сервер выключен, встреча получает `failed` с «внешний сервис недоступен»,
+а после запуска `retry` доводит её до `completed`.
+
 ## Тесты
 
 ```bash
@@ -199,6 +269,21 @@ TEST_DATABASE_URL='postgres://meeting:meeting@localhost:5432/meeting?sslmode=dis
 
 Интеграционные тесты создают собственную схему `test_<timestamp>` и удаляют её после
 прогона, поэтому не мешают данным приложения в `public` и не требуют отдельной базы.
+
+Живые тесты клиентов против настоящих моделей включаются переменными окружения:
+
+```powershell
+$env:LOCAL_LLM_URL = "http://127.0.0.1:8080/v1"
+$env:LOCAL_LLM_MODEL = "qwen3-coder"
+go test ./internal/client/llm -run Live -v
+
+$env:LOCAL_WHISPER_URL = "http://127.0.0.1:8000/v1"
+$env:LOCAL_AUDIO = (Resolve-Path .\meeting.wav).Path
+go test ./internal/client/speech -run Live -v
+```
+
+Без этих переменных они пропускаются (`t.Skip`), поэтому обычный `go test ./...`
+и CI не зависят от запущенных моделей.
 
 ## Миграции
 

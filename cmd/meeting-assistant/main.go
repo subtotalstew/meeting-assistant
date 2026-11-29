@@ -136,10 +136,17 @@ func newSpeechClient(cfg config.Config) (speech.Client, error) {
 	switch cfg.Speech.Provider {
 	case config.ProviderMock:
 		return speech.NewMock(), nil
+	case config.ProviderWhisper:
+		return speech.NewWhisper(speech.WhisperConfig{
+			BaseURL:  cfg.Speech.BaseURL,
+			Model:    cfg.Speech.Model,
+			Language: cfg.Speech.Language,
+			Timeout:  cfg.Speech.Timeout,
+		}), nil
 	default:
 		return nil, fmt.Errorf(
-			"speech-провайдер %q пока не подключён: используйте SPEECH_PROVIDER=%s",
-			cfg.Speech.Provider, config.ProviderMock,
+			"speech-провайдер %q не поддерживается: используйте SPEECH_PROVIDER=%s или %s",
+			cfg.Speech.Provider, config.ProviderMock, config.ProviderWhisper,
 		)
 	}
 }
@@ -149,10 +156,20 @@ func newLLMClient(cfg config.Config) (llm.Client, error) {
 	switch cfg.LLM.Provider {
 	case config.ProviderMock:
 		return llm.NewMock(), nil
+	case config.ProviderLlamaCpp:
+		return llm.NewLlamaCpp(llm.LlamaCppConfig{
+			BaseURL:       cfg.LLM.BaseURL,
+			Model:         cfg.LLM.Model,
+			Language:      cfg.LLM.Language,
+			Temperature:   cfg.LLM.Temperature,
+			MaxTokens:     cfg.LLM.MaxTokens,
+			ContextTokens: cfg.LLM.ContextTokens,
+			Timeout:       cfg.LLM.Timeout,
+		}), nil
 	default:
 		return nil, fmt.Errorf(
-			"LLM-провайдер %q пока не подключён: используйте LLM_PROVIDER=%s",
-			cfg.LLM.Provider, config.ProviderMock,
+			"LLM-провайдер %q не поддерживается: используйте LLM_PROVIDER=%s или %s",
+			cfg.LLM.Provider, config.ProviderMock, config.ProviderLlamaCpp,
 		)
 	}
 }

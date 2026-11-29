@@ -13,6 +13,13 @@ const (
 	connsMin, connsMax     = 1, 200
 	workersMin, workersMax = 1, 64
 	queueMin, queueMax     = 1, 10000
+
+	temperatureMin, temperatureMax     = 0.0, 2.0
+	maxTokensMin, maxTokensMax         = 1, 8192
+	contextTokensMin, contextTokensMax = 1024, 131072
+	// Минимальный запас контекста сверх ответа: место под системный промпт.
+	contextTokensReserve = 1024
+
 	// Границы размера файла встречи в байтах: 1 MiB … 10 GiB.
 	maxFileSizeMin, maxFileSizeMax = 1 << 20, 10 << 30
 )
@@ -63,14 +70,40 @@ func (c Config) validate() error {
 			"допустимые значения: "+FormatJSON+", "+FormatText))
 	}
 
-	if c.Speech.Provider != ProviderMock && c.Speech.Provider != ProviderYandex {
+	if c.Speech.Provider != ProviderMock && c.Speech.Provider != ProviderWhisper {
 		errs = append(errs, fieldError("speech.provider", c.Speech.Provider,
-			"допустимые значения: "+ProviderMock+", "+ProviderYandex))
+			"допустимые значения: "+ProviderMock+", "+ProviderWhisper))
 	}
 
-	if c.LLM.Provider != ProviderMock && c.LLM.Provider != ProviderGigaChat {
+	if c.LLM.Provider != ProviderMock && c.LLM.Provider != ProviderLlamaCpp {
 		errs = append(errs, fieldError("llm.provider", c.LLM.Provider,
-			"допустимые значения: "+ProviderMock+", "+ProviderGigaChat))
+			"допустимые значения: "+ProviderMock+", "+ProviderLlamaCpp))
+	}
+
+	if err := validateClientEndpoint("speech", c.Speech.Provider, c.Speech.BaseURL, c.Speech.Model); err != nil {
+		errs = append(errs, err)
+	}
+
+	if err := validateClientEndpoint("llm", c.LLM.Provider, c.LLM.BaseURL, c.LLM.Model); err != nil {
+		errs = append(errs, err)
+	}
+
+	if c.LLM.Temperature < temperatureMin || c.LLM.Temperature > temperatureMax {
+		errs = append(errs, fieldError("llm.temperature", c.LLM.Temperature,
+			fmt.Sprintf("вне диапазона [%g, %g]", temperatureMin, temperatureMax)))
+	}
+
+	if c.LLM.MaxTokens < maxTokensMin || c.LLM.MaxTokens > maxTokensMax {
+		errs = append(errs, fieldError("llm.max_tokens", c.LLM.MaxTokens,
+			fmt.Sprintf("вне диапазона [%d, %d]", maxTokensMin, maxTokensMax)))
+	}
+
+	if c.LLM.ContextTokens < contextTokensMin || c.LLM.ContextTokens > contextTokensMax {
+		errs = append(errs, fieldError("llm.context_tokens", c.LLM.ContextTokens,
+			fmt.Sprintf("вне диапазона [%d, %d]", contextTokensMin, contextTokensMax)))
+	} else if c.LLM.ContextTokens <= c.LLM.MaxTokens+contextTokensReserve {
+		errs = append(errs, fieldError("llm.context_tokens", c.LLM.ContextTokens,
+			fmt.Sprintf("должен быть больше llm.max_tokens+%d (%d)", contextTokensReserve, c.LLM.MaxTokens+contextTokensReserve)))
 	}
 
 	if !clientTimeoutRange.contains(c.Speech.Timeout) {
@@ -114,6 +147,30 @@ func (c Config) validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// validateClientEndpoint проверяет адрес и модель внешнего клиента.
+//
+// Для mock они не обязательны, но если заданы — должны быть корректны:
+// опечатка в base_url должна всплыть сразу, а не при первом запросе.
+func validateClientEndpoint(prefix, provider, baseURL, model string) error {
+	if baseURL == "" {
+		if provider == ProviderMock {
+			return nil
+		}
+		return fieldError(prefix+".base_url", baseURL, "не задан")
+	}
+
+	parsed, err := url.Parse(baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return fieldError(prefix+".base_url", baseURL, "ожидается URL вида http://host:port/v1")
+	}
+
+	if model == "" && provider != ProviderMock {
+		return fieldError(prefix+".model", model, "не задан")
+	}
+
+	return nil
 }
 
 // validateDSN проверяет форму строки подключения.

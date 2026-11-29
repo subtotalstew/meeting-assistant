@@ -21,16 +21,38 @@ logging:
   format: json
 
 speech:
-  # mock | yandex (yandex пока не реализован)
+  # mock | whisper
+  # mock работает без сети и моделей; whisper ходит в OpenAI-совместимый ASR.
   provider: mock
+  # База ASR без /audio/transcriptions.
+  base_url: http://127.0.0.1:8000/v1
+  # Модель на стороне сервера (speaches / faster-whisper).
+  model: Systran/faster-whisper-large-v3
+  # Подсказка языка распознавания.
+  language: ru
   # Таймаут одного вызова распознавания, 1s..10m.
-  timeout: 60s
+  timeout: 10m
 
 llm:
-  # mock | gigachat (gigachat пока не реализован)
+  # mock | llamacpp
+  # mock работает без сети и моделей; llamacpp ходит в llama-server.
   provider: mock
-  # Таймаут одного вызова модели, 1s..10m.
-  timeout: 90s
+  # База OpenAI-совместимого API без /chat/completions.
+  base_url: http://127.0.0.1:8080/v1
+  # Должно совпадать с --alias сервера.
+  model: qwen3-coder
+  # Язык ответа.
+  language: ru
+  # Температура генерации, 0..2.
+  temperature: 0.2
+  # Максимум токенов ответа, 1..8192.
+  max_tokens: 1024
+  # Бюджет промпта в токенах, 1024..131072.
+  # Должен быть больше max_tokens + 1024.
+  # llama-server запущен с --ctx-size 62000.
+  context_tokens: 60000
+  # Таймаут Summarize/Answer вместе со всеми чанками, 1s..10m.
+  timeout: 10m
 
 worker:
   # Сколько встреч обрабатывается одновременно, 1..64.

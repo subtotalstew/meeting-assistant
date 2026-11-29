@@ -28,8 +28,8 @@ const (
 // Провайдеры внешних клиентов.
 const (
 	ProviderMock     = "mock"
-	ProviderYandex   = "yandex"
-	ProviderGigaChat = "gigachat"
+	ProviderLlamaCpp = "llamacpp"
+	ProviderWhisper  = "whisper"
 )
 
 // Значения по умолчанию. Они попадают в Config, если ни файл, ни окружение
@@ -39,15 +39,27 @@ const (
 	defaultMaxConns        = 10
 	defaultConnTimeout     = 5 * time.Second
 	defaultShutdownTimeout = 15 * time.Second
-	defaultSpeechTimeout   = 60 * time.Second
-	defaultLLMTimeout      = 90 * time.Second
+	defaultSpeechTimeout   = 10 * time.Minute
+	defaultLLMTimeout      = 10 * time.Minute
 	defaultConcurrency     = 4
 	defaultQueueSize       = 64
 	defaultTaskTimeout     = 10 * time.Minute
 	defaultPollInterval    = 500 * time.Millisecond
 	defaultLogFormat       = FormatJSON
-	defaultSpeechProvider  = ProviderMock
-	defaultLLMProvider     = ProviderMock
+
+	defaultSpeechProvider = ProviderMock
+	defaultSpeechBaseURL  = "http://127.0.0.1:8000/v1"
+	defaultSpeechModel    = "Systran/faster-whisper-large-v3"
+	defaultSpeechLanguage = "ru"
+
+	defaultLLMProvider      = ProviderMock
+	defaultLLMBaseURL       = "http://127.0.0.1:8080/v1"
+	defaultLLMModel         = "qwen3-coder"
+	defaultLLMLanguage      = "ru"
+	defaultLLMTemperature   = 0.2
+	defaultLLMMaxTokens     = 1024
+	defaultLLMContextTokens = 60000
+
 	// defaultMaxFileSize — предел размера загружаемого файла, если он не задан.
 	defaultMaxFileSize = 200 << 20 // 200 MiB
 )
@@ -56,8 +68,8 @@ const (
 type Config struct {
 	Database        Database
 	Logger          Logger
-	Speech          Client
-	LLM             Client
+	Speech          Speech
+	LLM             LLM
 	Worker          Worker
 	ShutdownTimeout time.Duration
 	AutoMigrate     bool
@@ -78,12 +90,40 @@ type Logger struct {
 	Format string
 }
 
-// Client — настройки внешнего клиента (speech или LLM).
+// Client — общие настройки внешнего клиента (speech или LLM).
 type Client struct {
-	// Provider — имя реализации: mock, yandex, gigachat.
+	// Provider — имя реализации.
 	Provider string
 	// Timeout — предел на один вызов внешнего сервиса.
 	Timeout time.Duration
+}
+
+// Speech — настройки распознавания речи.
+type Speech struct {
+	Client
+	// BaseURL — база OpenAI-совместимого ASR без /audio/transcriptions.
+	BaseURL string
+	// Model — идентификатор модели на сервере.
+	Model string
+	// Language — подсказка языка для распознавания.
+	Language string
+}
+
+// LLM — настройки генерации текста.
+type LLM struct {
+	Client
+	// BaseURL — база OpenAI-совместимого API без /chat/completions.
+	BaseURL string
+	// Model — alias модели на сервере.
+	Model string
+	// Language — язык ответа.
+	Language string
+	// Temperature — температура генерации.
+	Temperature float64
+	// MaxTokens — максимум токенов ответа.
+	MaxTokens int
+	// ContextTokens — бюджет промпта в токенах.
+	ContextTokens int
 }
 
 // Worker — настройки фоновой обработки.
@@ -111,13 +151,26 @@ func defaults() Config {
 			Level:  slog.LevelInfo,
 			Format: defaultLogFormat,
 		},
-		Speech: Client{
-			Provider: defaultSpeechProvider,
-			Timeout:  defaultSpeechTimeout,
+		Speech: Speech{
+			Client: Client{
+				Provider: defaultSpeechProvider,
+				Timeout:  defaultSpeechTimeout,
+			},
+			BaseURL:  defaultSpeechBaseURL,
+			Model:    defaultSpeechModel,
+			Language: defaultSpeechLanguage,
 		},
-		LLM: Client{
-			Provider: defaultLLMProvider,
-			Timeout:  defaultLLMTimeout,
+		LLM: LLM{
+			Client: Client{
+				Provider: defaultLLMProvider,
+				Timeout:  defaultLLMTimeout,
+			},
+			BaseURL:       defaultLLMBaseURL,
+			Model:         defaultLLMModel,
+			Language:      defaultLLMLanguage,
+			Temperature:   defaultLLMTemperature,
+			MaxTokens:     defaultLLMMaxTokens,
+			ContextTokens: defaultLLMContextTokens,
 		},
 		Worker: Worker{
 			Concurrency:  defaultConcurrency,

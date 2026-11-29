@@ -30,12 +30,21 @@ type fileConfig struct {
 
 	Speech struct {
 		Provider *string   `yaml:"provider"`
+		BaseURL  *string   `yaml:"base_url"`
+		Model    *string   `yaml:"model"`
+		Language *string   `yaml:"language"`
 		Timeout  *duration `yaml:"timeout"`
 	} `yaml:"speech"`
 
 	LLM struct {
-		Provider *string   `yaml:"provider"`
-		Timeout  *duration `yaml:"timeout"`
+		Provider      *string   `yaml:"provider"`
+		BaseURL       *string   `yaml:"base_url"`
+		Model         *string   `yaml:"model"`
+		Language      *string   `yaml:"language"`
+		Temperature   *float64  `yaml:"temperature"`
+		MaxTokens     *int      `yaml:"max_tokens"`
+		ContextTokens *int      `yaml:"context_tokens"`
+		Timeout       *duration `yaml:"timeout"`
 	} `yaml:"llm"`
 
 	Worker struct {
@@ -138,11 +147,39 @@ func applyClients(cfg *Config, file fileConfig) {
 	if file.Speech.Provider != nil {
 		cfg.Speech.Provider = strings.ToLower(strings.TrimSpace(*file.Speech.Provider))
 	}
+	if file.Speech.BaseURL != nil {
+		cfg.Speech.BaseURL = strings.TrimSpace(*file.Speech.BaseURL)
+	}
+	if file.Speech.Model != nil {
+		cfg.Speech.Model = strings.TrimSpace(*file.Speech.Model)
+	}
+	if file.Speech.Language != nil {
+		cfg.Speech.Language = strings.TrimSpace(*file.Speech.Language)
+	}
 	if file.Speech.Timeout != nil {
 		cfg.Speech.Timeout = time.Duration(*file.Speech.Timeout)
 	}
+
 	if file.LLM.Provider != nil {
 		cfg.LLM.Provider = strings.ToLower(strings.TrimSpace(*file.LLM.Provider))
+	}
+	if file.LLM.BaseURL != nil {
+		cfg.LLM.BaseURL = strings.TrimSpace(*file.LLM.BaseURL)
+	}
+	if file.LLM.Model != nil {
+		cfg.LLM.Model = strings.TrimSpace(*file.LLM.Model)
+	}
+	if file.LLM.Language != nil {
+		cfg.LLM.Language = strings.TrimSpace(*file.LLM.Language)
+	}
+	if file.LLM.Temperature != nil {
+		cfg.LLM.Temperature = *file.LLM.Temperature
+	}
+	if file.LLM.MaxTokens != nil {
+		cfg.LLM.MaxTokens = *file.LLM.MaxTokens
+	}
+	if file.LLM.ContextTokens != nil {
+		cfg.LLM.ContextTokens = *file.LLM.ContextTokens
 	}
 	if file.LLM.Timeout != nil {
 		cfg.LLM.Timeout = time.Duration(*file.LLM.Timeout)

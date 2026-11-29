@@ -31,10 +31,19 @@ logging:
   level: debug
   format: text
 speech:
-  provider: yandex
+  provider: whisper
+  base_url: http://asr.local:9000/v1
+  model: Systran/faster-whisper-medium
+  language: en
   timeout: 30s
 llm:
-  provider: gigachat
+  provider: llamacpp
+  base_url: http://llm.local:9001/v1
+  model: qwen3-32b
+  language: en
+  temperature: 0.7
+  max_tokens: 2048
+  context_tokens: 32000
   timeout: 2m
 worker:
   concurrency: 6
@@ -70,10 +79,19 @@ func TestLoadFromFile(t *testing.T) {
 	if cfg.Logger.Format != FormatText {
 		t.Errorf("Format = %q", cfg.Logger.Format)
 	}
-	if cfg.Speech.Provider != ProviderYandex || cfg.Speech.Timeout != 30*time.Second {
+	if cfg.Speech.Provider != ProviderWhisper || cfg.Speech.Timeout != 30*time.Second {
 		t.Errorf("Speech = %+v", cfg.Speech)
 	}
-	if cfg.LLM.Provider != ProviderGigaChat || cfg.LLM.Timeout != 2*time.Minute {
+	if cfg.Speech.BaseURL != "http://asr.local:9000/v1" || cfg.Speech.Model != "Systran/faster-whisper-medium" || cfg.Speech.Language != "en" {
+		t.Errorf("Speech = %+v", cfg.Speech)
+	}
+	if cfg.LLM.Provider != ProviderLlamaCpp || cfg.LLM.Timeout != 2*time.Minute {
+		t.Errorf("LLM = %+v", cfg.LLM)
+	}
+	if cfg.LLM.BaseURL != "http://llm.local:9001/v1" || cfg.LLM.Model != "qwen3-32b" || cfg.LLM.Language != "en" {
+		t.Errorf("LLM = %+v", cfg.LLM)
+	}
+	if cfg.LLM.Temperature != 0.7 || cfg.LLM.MaxTokens != 2048 || cfg.LLM.ContextTokens != 32000 {
 		t.Errorf("LLM = %+v", cfg.LLM)
 	}
 	if cfg.Worker.Concurrency != 6 || cfg.Worker.QueueSize != 128 || cfg.Worker.TaskTimeout != 5*time.Minute {
@@ -158,6 +176,21 @@ func TestFileErrors(t *testing.T) {
 			name:    "значение вне диапазона",
 			content: "worker:\n  concurrency: 500\n",
 			wantIn:  "worker.concurrency",
+		},
+		{
+			name:    "контекст не больше ответа",
+			content: "llm:\n  max_tokens: 4096\n  context_tokens: 4096\n",
+			wantIn:  "llm.context_tokens",
+		},
+		{
+			name:    "пустая модель реального клиента",
+			content: "llm:\n  provider: llamacpp\n  model: \"\"\n",
+			wantIn:  "llm.model",
+		},
+		{
+			name:    "кривой URL клиента",
+			content: "speech:\n  base_url: ftp://asr.local/v1\n",
+			wantIn:  "speech.base_url",
 		},
 		{
 			name:    "неизвестный уровень логов",

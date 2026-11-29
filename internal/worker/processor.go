@@ -115,13 +115,15 @@ func (p *Processor) Process(ctx context.Context, meetingID uuid.UUID) error {
 		}
 	}
 
+	// Сохранённую выжимку используем повторно, но языком для запроса в LLM
+	// служит транскрипция: она есть и в этом случае.
 	summary, err := p.existingSummary(taskCtx, meeting)
 	if err != nil {
 		return p.fail(ctx, meetingID, err)
 	}
 
 	if summary.Text == "" {
-		summary, err = p.summarize(taskCtx, meeting, transcription.Text)
+		summary, err = p.summarize(taskCtx, meeting, transcription)
 		if err != nil {
 			return p.fail(ctx, meetingID, err)
 		}
@@ -246,7 +248,7 @@ func (p *Processor) transcribe(ctx context.Context, meeting domain.Meeting) (dom
 }
 
 // summarize получает краткую выжимку и сохраняет её.
-func (p *Processor) summarize(ctx context.Context, meeting domain.Meeting, transcript string) (domain.Summary, error) {
+func (p *Processor) summarize(ctx context.Context, meeting domain.Meeting, transcription domain.Transcription) (domain.Summary, error) {
 	started := time.Now()
 
 	p.log.Info("запрос в LLM-клиент",
@@ -261,9 +263,11 @@ func (p *Processor) summarize(ctx context.Context, meeting domain.Meeting, trans
 		defer cancel()
 	}
 
+	// Язык берём из транскрипции: модель должна отвечать на языке встречи.
 	result, err := p.llm.Summarize(callCtx, llm.SummaryRequest{
 		MeetingTitle: meeting.Title,
-		Transcript:   transcript,
+		Transcript:   transcription.Text,
+		Language:     transcription.Language,
 	})
 	if err != nil {
 		return domain.Summary{}, fmt.Errorf("краткая выжимка: %w", err)

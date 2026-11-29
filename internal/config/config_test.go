@@ -19,8 +19,17 @@ var envKeys = []string{
 	"SHUTDOWN_TIMEOUT",
 	"AUTO_MIGRATE",
 	"SPEECH_PROVIDER",
+	"SPEECH_BASE_URL",
+	"SPEECH_MODEL",
+	"SPEECH_LANGUAGE",
 	"SPEECH_TIMEOUT",
 	"LLM_PROVIDER",
+	"LLM_BASE_URL",
+	"LLM_MODEL",
+	"LLM_LANGUAGE",
+	"LLM_TEMPERATURE",
+	"LLM_MAX_TOKENS",
+	"LLM_CONTEXT_TOKENS",
 	"LLM_TIMEOUT",
 	"WORKER_CONCURRENCY",
 	"WORKER_QUEUE_SIZE",
@@ -69,14 +78,23 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Speech.Provider != ProviderMock {
 		t.Errorf("Speech.Provider = %q, ожидался %q", cfg.Speech.Provider, ProviderMock)
 	}
-	if cfg.Speech.Timeout != defaultSpeechTimeout {
-		t.Errorf("Speech.Timeout = %s, ожидалось %s", cfg.Speech.Timeout, defaultSpeechTimeout)
+	if cfg.Speech.Timeout != 10*time.Minute {
+		t.Errorf("Speech.Timeout = %s, ожидалось 10m", cfg.Speech.Timeout)
+	}
+	if cfg.Speech.BaseURL != defaultSpeechBaseURL || cfg.Speech.Model != defaultSpeechModel || cfg.Speech.Language != defaultSpeechLanguage {
+		t.Errorf("Speech = %+v", cfg.Speech)
 	}
 	if cfg.LLM.Provider != ProviderMock {
 		t.Errorf("LLM.Provider = %q, ожидался %q", cfg.LLM.Provider, ProviderMock)
 	}
-	if cfg.LLM.Timeout != defaultLLMTimeout {
-		t.Errorf("LLM.Timeout = %s, ожидалось %s", cfg.LLM.Timeout, defaultLLMTimeout)
+	if cfg.LLM.Timeout != 10*time.Minute {
+		t.Errorf("LLM.Timeout = %s, ожидалось 10m", cfg.LLM.Timeout)
+	}
+	if cfg.LLM.BaseURL != defaultLLMBaseURL || cfg.LLM.Model != defaultLLMModel || cfg.LLM.Language != defaultLLMLanguage {
+		t.Errorf("LLM = %+v", cfg.LLM)
+	}
+	if cfg.LLM.Temperature != defaultLLMTemperature || cfg.LLM.MaxTokens != defaultLLMMaxTokens || cfg.LLM.ContextTokens != defaultLLMContextTokens {
+		t.Errorf("LLM = %+v", cfg.LLM)
 	}
 	if cfg.Worker.Concurrency != defaultConcurrency {
 		t.Errorf("Worker.Concurrency = %d, ожидалось %d", cfg.Worker.Concurrency, defaultConcurrency)
@@ -104,9 +122,18 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("LOG_FORMAT", "TEXT")
 	t.Setenv("SHUTDOWN_TIMEOUT", "3s")
 	t.Setenv("AUTO_MIGRATE", "false")
-	t.Setenv("SPEECH_PROVIDER", "YANDEX")
+	t.Setenv("SPEECH_PROVIDER", "WHISPER")
+	t.Setenv("SPEECH_BASE_URL", "http://asr.local:9000/v1")
+	t.Setenv("SPEECH_MODEL", "Systran/faster-whisper-medium")
+	t.Setenv("SPEECH_LANGUAGE", "en")
 	t.Setenv("SPEECH_TIMEOUT", "30s")
-	t.Setenv("LLM_PROVIDER", "gigachat")
+	t.Setenv("LLM_PROVIDER", "LLAMACPP")
+	t.Setenv("LLM_BASE_URL", "http://llm.local:9001/v1")
+	t.Setenv("LLM_MODEL", "qwen3-32b")
+	t.Setenv("LLM_LANGUAGE", "en")
+	t.Setenv("LLM_TEMPERATURE", "0.7")
+	t.Setenv("LLM_MAX_TOKENS", "2048")
+	t.Setenv("LLM_CONTEXT_TOKENS", "32000")
 	t.Setenv("LLM_TIMEOUT", "2m")
 	t.Setenv("WORKER_CONCURRENCY", "7")
 	t.Setenv("WORKER_QUEUE_SIZE", "128")
@@ -141,14 +168,23 @@ func TestLoadOverrides(t *testing.T) {
 	if cfg.AutoMigrate {
 		t.Error("AutoMigrate = true, ожидалось false")
 	}
-	if cfg.Speech.Provider != ProviderYandex {
-		t.Errorf("Speech.Provider = %q, ожидался %q", cfg.Speech.Provider, ProviderYandex)
+	if cfg.Speech.Provider != ProviderWhisper {
+		t.Errorf("Speech.Provider = %q, ожидался %q", cfg.Speech.Provider, ProviderWhisper)
+	}
+	if cfg.Speech.BaseURL != "http://asr.local:9000/v1" || cfg.Speech.Model != "Systran/faster-whisper-medium" || cfg.Speech.Language != "en" {
+		t.Errorf("Speech = %+v", cfg.Speech)
 	}
 	if cfg.Speech.Timeout != 30*time.Second {
 		t.Errorf("Speech.Timeout = %s, ожидалось 30s", cfg.Speech.Timeout)
 	}
-	if cfg.LLM.Provider != ProviderGigaChat {
-		t.Errorf("LLM.Provider = %q, ожидался %q", cfg.LLM.Provider, ProviderGigaChat)
+	if cfg.LLM.Provider != ProviderLlamaCpp {
+		t.Errorf("LLM.Provider = %q, ожидался %q", cfg.LLM.Provider, ProviderLlamaCpp)
+	}
+	if cfg.LLM.BaseURL != "http://llm.local:9001/v1" || cfg.LLM.Model != "qwen3-32b" || cfg.LLM.Language != "en" {
+		t.Errorf("LLM = %+v", cfg.LLM)
+	}
+	if cfg.LLM.Temperature != 0.7 || cfg.LLM.MaxTokens != 2048 || cfg.LLM.ContextTokens != 32000 {
+		t.Errorf("LLM = %+v", cfg.LLM)
 	}
 	if cfg.LLM.Timeout != 2*time.Minute {
 		t.Errorf("LLM.Timeout = %s, ожидалось 2m", cfg.LLM.Timeout)
@@ -187,6 +223,12 @@ func TestLoadInvalid(t *testing.T) {
 		{name: "DSN без хоста", key: "DB_DSN", value: "postgres:///meetings"},
 		{name: "неизвестный speech-провайдер", key: "SPEECH_PROVIDER", value: "salute"},
 		{name: "неизвестный LLM-провайдер", key: "LLM_PROVIDER", value: "openai"},
+		{name: "кривой URL speech", key: "SPEECH_BASE_URL", value: "not a url"},
+		{name: "чужая схема URL LLM", key: "LLM_BASE_URL", value: "ftp://llm.local/v1"},
+		{name: "температура не число", key: "LLM_TEMPERATURE", value: "hot"},
+		{name: "температура выше диапазона", key: "LLM_TEMPERATURE", value: "3"},
+		{name: "ноль токенов ответа", key: "LLM_MAX_TOKENS", value: "0"},
+		{name: "мало токенов контекста", key: "LLM_CONTEXT_TOKENS", value: "64"},
 		{name: "таймаут speech без единиц", key: "SPEECH_TIMEOUT", value: "60"},
 		{name: "ноль обработчиков", key: "WORKER_CONCURRENCY", value: "0"},
 		{name: "слишком много обработчиков", key: "WORKER_CONCURRENCY", value: "500"},
