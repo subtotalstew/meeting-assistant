@@ -41,6 +41,11 @@ type fakeStore struct {
 	failureReason string
 	savedFailure  bool
 	requeued      bool
+
+	// Контексты сохранения: тест проверяет, что результат, полученный
+	// на границе дедлайна, пишется на живом контексте.
+	saveTranscriptionCtxErr error
+	saveSummaryCtxErr       error
 }
 
 func (f *fakeStore) record(status domain.Status) {
@@ -96,24 +101,26 @@ func (f *fakeStore) RequeueInterrupted(_ context.Context, _ uuid.UUID) error {
 	return nil
 }
 
-func (f *fakeStore) SaveTranscription(_ context.Context, transcription domain.Transcription) error {
+func (f *fakeStore) SaveTranscription(ctx context.Context, transcription domain.Transcription) error {
 	if f.saveErr != nil {
 		return f.saveErr
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.transcription = transcription
+	f.saveTranscriptionCtxErr = ctx.Err()
 	f.statuses = append(f.statuses, domain.StatusTranscribed)
 	return nil
 }
 
-func (f *fakeStore) SaveSummary(_ context.Context, summary domain.Summary) error {
+func (f *fakeStore) SaveSummary(ctx context.Context, summary domain.Summary) error {
 	if f.summaryErr != nil {
 		return f.summaryErr
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.summary = summary
+	f.saveSummaryCtxErr = ctx.Err()
 	f.statuses = append(f.statuses, domain.StatusSummarized)
 	return nil
 }
@@ -544,6 +551,16 @@ func TestProcessSavesResultAfterTaskDeadline(t *testing.T) {
 	if store.savedFailure {
 		t.Error("полученный результат не должен приводить к failed")
 	}
+
+	// Главная проверка: запись идёт на контексте без отмены. Если вернуть
+	// сохранение на taskCtx, ошибка будет context.DeadlineExceeded и тест
+	// покраснеет, иначе он зелёный при любом коде.
+	if store.saveTranscriptionCtxErr != nil {
+		t.Errorf("SaveTranscription получил отменённый контекст: %v", store.saveTranscriptionCtxErr)
+	}
+	if store.saveSummaryCtxErr != nil {
+		t.Errorf("SaveSummary получил отменённый контекст: %v", store.saveSummaryCtxErr)
+	}
 }
 
 // Выжимка, сохранённая прошлой попыткой, не запрашивается у LLM снова.
@@ -573,4 +590,27 @@ func TestProcessReusesSavedSummary(t *testing.T) {
 		}
 	}
 	t.Fatal("встреча не завершена после использования сохранённой выжимки")
+}
+
+// Сохранение успешного результата не должно зависеть от taskCtx: контекст
+// без отмены, но с коротким пределом и Values исходного контекста.
+func TestSaveContextDetachesCancel(t *testing.T) {
+	type key struct{}
+
+	parent := context.WithValue(context.Background(), key{}, "value")
+	parent, cancel := context.WithCancel(parent)
+	cancel()
+
+	ctx, cancelSave := saveContext(parent)
+	defer cancelSave()
+
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("saveContext вернул отменённый контекст: %v", err)
+	}
+	if ctx.Value(key{}) != "value" {
+		t.Error("Values исходного контекста потеряны")
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		t.Error("на сохранение не выставлен предел")
+	}
 }

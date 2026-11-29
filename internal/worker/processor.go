@@ -234,7 +234,10 @@ func (p *Processor) transcribe(ctx context.Context, meeting domain.Meeting) (dom
 		CreatedAt: time.Now().UTC(),
 	}
 
-	if err := p.store.SaveTranscription(ctx, transcription); err != nil {
+	saveCtx, cancelSave := saveContext(ctx)
+	defer cancelSave()
+
+	if err := p.store.SaveTranscription(saveCtx, transcription); err != nil {
 		return domain.Transcription{}, fmt.Errorf("сохранение транскрипции: %w", err)
 	}
 
