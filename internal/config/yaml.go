@@ -47,6 +47,7 @@ type fileConfig struct {
 
 	ShutdownTimeout *duration `yaml:"shutdown_timeout"`
 	AutoMigrate     *bool     `yaml:"auto_migrate"`
+	MaxFileSize     *int64    `yaml:"max_file_size"`
 }
 
 // duration разбирает длительность из строки вида "5s", "2m", "1h30m".
@@ -100,7 +101,12 @@ func applyFile(cfg *Config, path string) error {
 		cfg.Logger.Level = level
 	}
 	if file.Logging.Format != nil {
-		cfg.Logger.Format = strings.ToLower(strings.TrimSpace(*file.Logging.Format))
+		format := strings.ToLower(strings.TrimSpace(*file.Logging.Format))
+		if format != FormatJSON && format != FormatText {
+			return fmt.Errorf("%s: %w", path, fieldError("logging.format", *file.Logging.Format,
+				"допустимые значения: "+FormatJSON+", "+FormatText))
+		}
+		cfg.Logger.Format = format
 	}
 
 	if file.ShutdownTimeout != nil {
@@ -108,6 +114,9 @@ func applyFile(cfg *Config, path string) error {
 	}
 	if file.AutoMigrate != nil {
 		cfg.AutoMigrate = *file.AutoMigrate
+	}
+	if file.MaxFileSize != nil {
+		cfg.MaxFileSize = *file.MaxFileSize
 	}
 
 	return nil

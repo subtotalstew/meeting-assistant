@@ -355,6 +355,24 @@ func TestFindEmptyResult(t *testing.T) {
 	}
 }
 
+// Многословный запрос не нужно заключать в кавычки: аргументы склеиваются.
+func TestFindAcceptsMultiWordQuery(t *testing.T) {
+	var gotQuery string
+
+	svc := userStub(t)
+	svc.searchFunc = func(_ context.Context, _ uuid.UUID, query string) ([]domain.SearchHit, error) {
+		gotQuery = query
+		return nil, nil
+	}
+
+	if _, _, err := run(t, svc, &fakeWorker{}, "find", "планирование", "спринта", "--user", "alice"); err != nil {
+		t.Fatalf("find вернул ошибку: %v", err)
+	}
+	if gotQuery != "планирование спринта" {
+		t.Errorf("в сервис ушёл запрос %q", gotQuery)
+	}
+}
+
 func TestChatPrintsAnswer(t *testing.T) {
 	meetingID := uuid.New()
 
@@ -412,9 +430,9 @@ func TestRetryResubmitsMeeting(t *testing.T) {
 	retried := false
 
 	svc := userStub(t)
-	svc.retryFunc = func(context.Context, uuid.UUID, uuid.UUID) (domain.Meeting, error) {
+	svc.retryFunc = func(context.Context, uuid.UUID, uuid.UUID) (service.RetryResult, error) {
 		retried = true
-		return domain.Meeting{ID: meetingID, Status: domain.StatusCreated}, nil
+		return service.RetryResult{Meeting: domain.Meeting{ID: meetingID, Status: domain.StatusCreated}}, nil
 	}
 	svc.statusFunc = func(context.Context, uuid.UUID, uuid.UUID) (service.MeetingStatus, error) {
 		return service.MeetingStatus{
@@ -439,8 +457,8 @@ func TestRetryWithoutWait(t *testing.T) {
 	meetingID := uuid.New()
 
 	svc := userStub(t)
-	svc.retryFunc = func(context.Context, uuid.UUID, uuid.UUID) (domain.Meeting, error) {
-		return domain.Meeting{ID: meetingID, Status: domain.StatusCreated}, nil
+	svc.retryFunc = func(context.Context, uuid.UUID, uuid.UUID) (service.RetryResult, error) {
+		return service.RetryResult{Meeting: domain.Meeting{ID: meetingID, Status: domain.StatusCreated}}, nil
 	}
 
 	worker := &fakeWorker{}
@@ -453,6 +471,30 @@ func TestRetryWithoutWait(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "created") {
 		t.Errorf("в выводе нет статуса: %q", stdout)
+	}
+}
+
+// Встреча уже в очереди: команда не должна утверждать, что что-то сделала.
+func TestRetryReportsAlreadyPendingMeeting(t *testing.T) {
+	meetingID := uuid.New()
+
+	svc := userStub(t)
+	svc.retryFunc = func(context.Context, uuid.UUID, uuid.UUID) (service.RetryResult, error) {
+		return service.RetryResult{
+			Meeting:        domain.Meeting{ID: meetingID, Status: domain.StatusCreated},
+			AlreadyPending: true,
+		}, nil
+	}
+
+	stdout, _, err := run(t, svc, &fakeWorker{}, "retry", meetingID.String(), "--user", "alice")
+	if err != nil {
+		t.Fatalf("retry вернул ошибку: %v", err)
+	}
+	if !strings.Contains(stdout, "уже ожидает обработки") {
+		t.Errorf("нет сообщения о том, что повтор не нужен: %q", stdout)
+	}
+	if strings.Contains(stdout, "поставлена на повтор") {
+		t.Errorf("команда выдала себя за успешный повтор: %q", stdout)
 	}
 }
 

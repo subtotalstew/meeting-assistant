@@ -13,6 +13,8 @@ const (
 	connsMin, connsMax     = 1, 200
 	workersMin, workersMax = 1, 64
 	queueMin, queueMax     = 1, 10000
+	// Границы размера файла встречи в байтах: 1 MiB … 10 GiB.
+	maxFileSizeMin, maxFileSizeMax = 1 << 20, 10 << 30
 )
 
 // span — диапазон длительности.
@@ -104,6 +106,11 @@ func (c Config) validate() error {
 	if !shutdownTimeoutRange.contains(c.ShutdownTimeout) {
 		errs = append(errs, fieldError("shutdown_timeout", c.ShutdownTimeout,
 			fmt.Sprintf("вне диапазона [%s, %s]", shutdownTimeoutRange.min, shutdownTimeoutRange.max)))
+	}
+
+	if c.MaxFileSize < maxFileSizeMin || c.MaxFileSize > maxFileSizeMax {
+		errs = append(errs, fieldError("max_file_size", c.MaxFileSize,
+			fmt.Sprintf("вне диапазона [%d, %d] байт", maxFileSizeMin, maxFileSizeMax)))
 	}
 
 	return errors.Join(errs...)

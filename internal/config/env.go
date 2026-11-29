@@ -65,6 +65,9 @@ func (e *env) apply(cfg *Config) {
 	if value, ok := e.boolValue("AUTO_MIGRATE"); ok {
 		cfg.AutoMigrate = value
 	}
+	if value, ok := e.int64InRange("MAX_FILE_SIZE", maxFileSizeMin, maxFileSizeMax); ok {
+		cfg.MaxFileSize = value
+	}
 }
 
 // fail записывает ошибку разбора переменной окружения.
@@ -89,6 +92,27 @@ func (e *env) intInRange(key string, minValue, maxValue int) (int, bool) {
 	}
 
 	value, err := strconv.Atoi(raw)
+	if err != nil {
+		e.fail(key, raw, "не является целым числом")
+		return 0, false
+	}
+
+	if value < minValue || value > maxValue {
+		e.fail(key, raw, fmt.Sprintf("вне диапазона [%d, %d]", minValue, maxValue))
+		return 0, false
+	}
+
+	return value, true
+}
+
+// int64InRange читает целое число в байтах и проверяет диапазон.
+func (e *env) int64InRange(key string, minValue, maxValue int64) (int64, bool) {
+	raw, ok := e.str(key)
+	if !ok {
+		return 0, false
+	}
+
+	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		e.fail(key, raw, "не является целым числом")
 		return 0, false

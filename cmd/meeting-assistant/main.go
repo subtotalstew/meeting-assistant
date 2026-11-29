@@ -91,12 +91,22 @@ func run() error {
 
 	// Пул не запускается здесь: его запускают команды, которым нужна обработка
 	// (load, serve). Остальным командам фоновые воркеры не нужны.
+	serviceOpts := service.DefaultOptions()
+	serviceOpts.MaxFileSize = cfg.MaxFileSize
+
 	svc := service.New(store, speechClient, llmClient, pool,
-		logging.WithComponent(logger, "service"), service.DefaultOptions())
+		logging.WithComponent(logger, "service"), serviceOpts)
 
 	logger.Debug("запуск CLI", slog.String("version", version))
 
-	cmdErr := cli.Execute(ctx, svc, pool, os.Args[1:], os.Stdout, os.Stderr)
+	cmdErr := cli.Execute(ctx, cli.Options{
+		Service:         svc,
+		Worker:          pool,
+		Args:            os.Args[1:],
+		Stdout:          os.Stdout,
+		Stderr:          os.Stderr,
+		ShutdownTimeout: cfg.ShutdownTimeout,
+	})
 
 	// Останавливаем фоновую обработку, если её запускала команда, и только после
 	// этого закрываем базу: воркеры не должны увидеть закрытое соединение.

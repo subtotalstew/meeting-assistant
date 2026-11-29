@@ -29,6 +29,12 @@ type fakeStore struct {
 	summaryErr  error
 	completeErr error
 
+	// existing — материалы, якобы уже сохранённые прошлой попыткой.
+	existing       *domain.Transcription
+	existingErr    error
+	existingSum    *domain.Summary
+	existingSumErr error
+
 	statuses      []domain.Status
 	transcription domain.Transcription
 	summary       domain.Summary
@@ -48,6 +54,29 @@ func (f *fakeStore) GetMeetingByID(context.Context, uuid.UUID) (domain.Meeting, 
 		return domain.Meeting{}, f.getErr
 	}
 	return f.meeting, nil
+}
+
+// GetTranscription отдаёт сохранённую прошлой попыткой транскрипцию.
+// По умолчанию её нет — так выглядит первая попытка обработки.
+func (f *fakeStore) GetTranscription(context.Context, uuid.UUID, uuid.UUID) (domain.Transcription, error) {
+	if f.existingErr != nil {
+		return domain.Transcription{}, f.existingErr
+	}
+	if f.existing == nil {
+		return domain.Transcription{}, domain.ErrNotFound
+	}
+	return *f.existing, nil
+}
+
+// GetSummary отдаёт сохранённую прошлой попыткой выжимку.
+func (f *fakeStore) GetSummary(context.Context, uuid.UUID, uuid.UUID) (domain.Summary, error) {
+	if f.existingSumErr != nil {
+		return domain.Summary{}, f.existingSumErr
+	}
+	if f.existingSum == nil {
+		return domain.Summary{}, domain.ErrNotFound
+	}
+	return *f.existingSum, nil
 }
 
 func (f *fakeStore) StartProcessing(context.Context, uuid.UUID) (domain.Task, error) {
@@ -123,11 +152,69 @@ func newTestProcessor(store Store, speechClient speech.Client, llmClient llm.Cli
 func testMeeting() domain.Meeting {
 	return domain.Meeting{
 		ID:         uuid.New(),
+		UserID:     uuid.New(),
 		Title:      "Итоги спринта",
 		FileName:   "sprint-review.ogg",
 		SourcePath: `C:\audio\sprint-review.ogg`,
 		Status:     domain.StatusCreated,
 	}
+}
+
+// countingSpeech считает вызовы и умеет вернуть ответ на границе дедлайна:
+// дождаться отмены контекста и всё равно отдать результат.
+type countingSpeech struct {
+	speech.Client
+
+	mu    sync.Mutex
+	calls int
+	// answerAfterCancel — если задан, клиент ждёт отмены контекста и только
+	// потом отвечает: имитирует ответ, пришедший ровно на дедлайне.
+	answerAfterCancel bool
+	text              string
+}
+
+func (c *countingSpeech) Provider() string { return "counting" }
+
+func (c *countingSpeech) Transcribe(ctx context.Context, _ speech.Request) (speech.Result, error) {
+	c.mu.Lock()
+	c.calls++
+	c.mu.Unlock()
+
+	if c.answerAfterCancel {
+		<-ctx.Done()
+	}
+
+	return speech.Result{Text: c.text, Provider: "counting"}, nil
+}
+
+func (c *countingSpeech) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
+// countingLLM — LLM-клиент, который считает вызовы выжимки.
+type countingLLM struct {
+	llm.Client
+
+	mu        sync.Mutex
+	summaries int
+	text      string
+}
+
+func (c *countingLLM) Provider() string { return "counting" }
+
+func (c *countingLLM) Summarize(context.Context, llm.SummaryRequest) (llm.SummaryResult, error) {
+	c.mu.Lock()
+	c.summaries++
+	c.mu.Unlock()
+	return llm.SummaryResult{Text: c.text, Provider: "counting"}, nil
+}
+
+func (c *countingLLM) summarizeCalls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.summaries
 }
 
 func TestProcessFullCycle(t *testing.T) {
@@ -367,4 +454,123 @@ func TestProcessSpeechCallTimeout(t *testing.T) {
 	if store.failureReason != "внешний сервис не ответил вовремя" {
 		t.Errorf("текст ошибки = %q", store.failureReason)
 	}
+}
+
+// Повтор после сбоя выжимки не должен заново вызывать speech-клиент:
+// транскрипция уже сохранена предыдущей попыткой.
+func TestProcessUsesSavedTranscription(t *testing.T) {
+	meeting := testMeeting()
+	saved := domain.Transcription{MeetingID: meeting.ID, Text: "сохранённый текст", Provider: "mock"}
+	store := &fakeStore{meeting: meeting, existing: &saved}
+
+	speechClient := &countingSpeech{text: "не должен использоваться"}
+	llmClient := &countingLLM{text: "выжимка"}
+
+	processor := newTestProcessor(store, speechClient, llmClient, time.Minute)
+	if err := processor.Process(context.Background(), meeting.ID); err != nil {
+		t.Fatalf("Process() вернул ошибку: %v", err)
+	}
+
+	if speechClient.count() != 0 {
+		t.Errorf("speech-клиент вызван %d раз, ожидалось 0", speechClient.count())
+	}
+	if llmClient.summarizeCalls() != 1 {
+		t.Errorf("LLM вызван %d раз, ожидался 1", llmClient.summarizeCalls())
+	}
+	if store.transcription.Text != "" {
+		t.Error("сохранённая транскрипция не должна перезаписываться")
+	}
+	if store.summary.Text == "" {
+		t.Error("выжимка не сохранена")
+	}
+	if store.savedFailure {
+		t.Error("обработка не должна завершиться ошибкой")
+	}
+}
+
+// Транскрипции в базе нет — это нормальная первая попытка.
+func TestProcessFallsBackToSpeechWhenTranscriptionMissing(t *testing.T) {
+	meeting := testMeeting()
+	store := &fakeStore{meeting: meeting}
+
+	speechClient := &countingSpeech{text: "текст"}
+	processor := newTestProcessor(store, speechClient, &countingLLM{text: "выжимка"}, time.Minute)
+
+	if err := processor.Process(context.Background(), meeting.ID); err != nil {
+		t.Fatalf("Process() вернул ошибку: %v", err)
+	}
+	if speechClient.count() != 1 {
+		t.Errorf("speech-клиент вызван %d раз, ожидался 1", speechClient.count())
+	}
+}
+
+// Ошибка чтения сохранённой транскрипции — сбой обработки, а не повод звать speech.
+func TestProcessFailsOnTranscriptionReadError(t *testing.T) {
+	meeting := testMeeting()
+	store := &fakeStore{meeting: meeting, existingErr: errors.New("база недоступна")}
+
+	speechClient := &countingSpeech{text: "текст"}
+	processor := newTestProcessor(store, speechClient, llm.NewMock(), time.Minute)
+
+	if err := processor.Process(context.Background(), meeting.ID); err == nil {
+		t.Fatal("ожидалась ошибка")
+	}
+	if speechClient.count() != 0 {
+		t.Error("при ошибке чтения speech-клиент вызывать нельзя")
+	}
+	if !store.savedFailure {
+		t.Fatal("задача обязана перейти в failed")
+	}
+}
+
+// Результат, пришедший ровно на дедлайне задачи, должен попасть в базу:
+// сохранение не идёт через уже мёртвый taskCtx.
+func TestProcessSavesResultAfterTaskDeadline(t *testing.T) {
+	meeting := testMeeting()
+	store := &fakeStore{meeting: meeting}
+
+	speechClient := &countingSpeech{answerAfterCancel: true, text: "ответ на границе"}
+	processor := newTestProcessor(store, speechClient, &countingLLM{text: "выжимка"}, 20*time.Millisecond)
+
+	if err := processor.Process(context.Background(), meeting.ID); err != nil {
+		t.Fatalf("Process() вернул ошибку: %v", err)
+	}
+	if store.transcription.Text == "" {
+		t.Error("транскрипция, полученная на границе дедлайна, потеряна")
+	}
+	if store.summary.Text == "" {
+		t.Error("выжимка не сохранена")
+	}
+	if store.savedFailure {
+		t.Error("полученный результат не должен приводить к failed")
+	}
+}
+
+// Выжимка, сохранённая прошлой попыткой, не запрашивается у LLM снова.
+func TestProcessReusesSavedSummary(t *testing.T) {
+	meeting := testMeeting()
+	saved := domain.Summary{MeetingID: meeting.ID, Text: "сохранённая выжимка", Provider: "mock"}
+	store := &fakeStore{meeting: meeting, existingSum: &saved}
+
+	llmClient := &countingLLM{text: "новая выжимка"}
+	processor := newTestProcessor(store, speech.NewMock(), llmClient, time.Minute)
+
+	if err := processor.Process(context.Background(), meeting.ID); err != nil {
+		t.Fatalf("Process() вернул ошибку: %v", err)
+	}
+	if llmClient.summarizeCalls() != 0 {
+		t.Errorf("LLM вызван %d раз, ожидалось 0", llmClient.summarizeCalls())
+	}
+	if store.summary.Text != "" {
+		t.Error("сохранённая выжимка не должна перезаписываться")
+	}
+	if store.savedFailure {
+		t.Error("обработка не должна завершиться ошибкой")
+	}
+	for _, status := range store.statusSequence() {
+		if status == domain.StatusCompleted {
+			return
+		}
+	}
+	t.Fatal("встреча не завершена после использования сохранённой выжимки")
 }

@@ -48,7 +48,7 @@ func (a *App) rootCommand() *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVar(&a.userFlag, "user", "",
-		"идентификатор пользователя; обязателен для всех команд, кроме start")
+		"идентификатор пользователя; обязателен для всех команд")
 	root.PersistentFlags().BoolVar(&a.jsonOutput, "json", false,
 		"выводить результат в JSON для машинной обработки")
 	root.PersistentFlags().BoolVar(&a.shell, "shell", false,

@@ -40,7 +40,7 @@ type Service interface {
 	Summary(ctx context.Context, userID, meetingID uuid.UUID) (domain.Summary, error)
 	Search(ctx context.Context, userID uuid.UUID, query string) ([]domain.SearchHit, error)
 	Ask(ctx context.Context, userID, meetingID uuid.UUID, question string) (string, error)
-	Retry(ctx context.Context, userID, meetingID uuid.UUID) (domain.Meeting, error)
+	Retry(ctx context.Context, userID, meetingID uuid.UUID) (service.RetryResult, error)
 	DeleteMeeting(ctx context.Context, userID, meetingID uuid.UUID) error
 	Stats(ctx context.Context, userID uuid.UUID) (domain.Stats, error)
 }
@@ -55,12 +55,33 @@ type Worker interface {
 	Recover(ctx context.Context) error
 }
 
+// defaultShutdownTimeout — сколько ждём остановки пула из оболочки,
+// если таймаут не передан снаружи.
+const defaultShutdownTimeout = 15 * time.Second
+
+// Options — зависимости и настройки CLI.
+//
+// Отдельная структура вместо длинного списка аргументов: Execute вызывают
+// и main, и тесты, а состав параметров со временем только растёт.
+type Options struct {
+	Service Service
+	Worker  Worker
+	Args    []string
+	Stdout  io.Writer
+	Stderr  io.Writer
+	// ShutdownTimeout ограничивает остановку пула при выходе из оболочки.
+	// Ноль — значение по умолчанию.
+	ShutdownTimeout time.Duration
+}
+
 // App — состояние CLI: зависимости и значения флагов.
 type App struct {
 	svc    Service
 	worker Worker
 	stdout io.Writer
 	stderr io.Writer
+	// shutdownTimeout — предел на остановку пула при выходе из оболочки.
+	shutdownTimeout time.Duration
 
 	userID string
 	// userFlag — значение --user, которое cobra записывает в параметры, а
@@ -78,13 +99,13 @@ type App struct {
 }
 
 // Execute собирает команды и выполняет их.
-func Execute(ctx context.Context, svc Service, worker Worker, args []string, stdout, stderr io.Writer) error {
-	app := newApp(svc, worker, stdout, stderr)
+func Execute(ctx context.Context, opts Options) error {
+	app := newApp(opts)
 
 	root := app.rootCommand()
-	root.SetArgs(args)
-	root.SetOut(stdout)
-	root.SetErr(stderr)
+	root.SetArgs(opts.Args)
+	root.SetOut(opts.Stdout)
+	root.SetErr(opts.Stderr)
 
 	if err := root.ExecuteContext(ctx); err != nil {
 		return err
@@ -104,7 +125,8 @@ func Execute(ctx context.Context, svc Service, worker Worker, args []string, std
 //
 // Пул стартует при входе в оболочку и живёт до её конца: задача, загруженная
 // в сессии, обрабатывается без отдельного serve. После выхода процесс завершается,
-// поэтому воркеры останавливаются здесь, а не в main.
+// поэтому воркеры останавливаются здесь. Таймаут берётся из конфигурации
+// (SHUTDOWN_TIMEOUT), чтобы оболочка и serve завершались одинаково.
 func (app *App) runShellAndStop(ctx context.Context, name string) error {
 	err := app.runShell(ctx, name)
 
@@ -112,7 +134,7 @@ func (app *App) runShellAndStop(ctx context.Context, name string) error {
 		return err
 	}
 
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), app.shutdownTimeout)
 	defer cancel()
 
 	if stopErr := app.worker.Stop(stopCtx); stopErr != nil && err == nil {
@@ -125,13 +147,19 @@ func (app *App) runShellAndStop(ctx context.Context, name string) error {
 // newApp собирает параметры CLI. Отдельная функция нужна потому, что cobra
 // записывает значения флагов в поля App в момент разбора аргументов; после
 // разбора эти значения нужно прочитать и передать дальше (в оболочку).
-func newApp(svc Service, worker Worker, stdout, stderr io.Writer) *App {
+func newApp(opts Options) *App {
+	shutdown := opts.ShutdownTimeout
+	if shutdown <= 0 {
+		shutdown = defaultShutdownTimeout
+	}
+
 	return &App{
-		svc:         svc,
-		worker:      worker,
-		stdout:      stdout,
-		stderr:      stderr,
-		waitTimeout: defaultWaitTimeout,
+		svc:             opts.Service,
+		worker:          opts.Worker,
+		stdout:          opts.Stdout,
+		stderr:          opts.Stderr,
+		shutdownTimeout: shutdown,
+		waitTimeout:     defaultWaitTimeout,
 	}
 }
 

@@ -48,6 +48,8 @@ const (
 	defaultLogFormat       = FormatJSON
 	defaultSpeechProvider  = ProviderMock
 	defaultLLMProvider     = ProviderMock
+	// defaultMaxFileSize — предел размера загружаемого файла, если он не задан.
+	defaultMaxFileSize = 200 << 20 // 200 MiB
 )
 
 // Config — полная конфигурация приложения.
@@ -59,6 +61,8 @@ type Config struct {
 	Worker          Worker
 	ShutdownTimeout time.Duration
 	AutoMigrate     bool
+	// MaxFileSize — предел размера загружаемого файла встречи в байтах.
+	MaxFileSize int64
 }
 
 // Database — параметры подключения к PostgreSQL.
@@ -123,6 +127,7 @@ func defaults() Config {
 		},
 		ShutdownTimeout: defaultShutdownTimeout,
 		AutoMigrate:     true,
+		MaxFileSize:     defaultMaxFileSize,
 	}
 }
 

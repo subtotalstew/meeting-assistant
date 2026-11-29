@@ -22,7 +22,7 @@ import (
 
 // Размеры, влияющие на поведение обработчика.
 const (
-	// failSaveTimeout — сколько даём на сохранение ошибки обработки.
+	// failSaveTimeout — сколько даём на сохранение результата или ошибки.
 	// Контекст самой задачи к этому моменту может быть уже отменён по таймауту.
 	failSaveTimeout = 5 * time.Second
 	// maxErrorRunes — предел длины текста ошибки для пользователя.
@@ -32,6 +32,8 @@ const (
 // Store — то, что обработчику нужно от хранилища.
 type Store interface {
 	GetMeetingByID(ctx context.Context, id uuid.UUID) (domain.Meeting, error)
+	GetTranscription(ctx context.Context, meetingID, userID uuid.UUID) (domain.Transcription, error)
+	GetSummary(ctx context.Context, meetingID, userID uuid.UUID) (domain.Summary, error)
 	SaveTranscription(ctx context.Context, transcription domain.Transcription) error
 	SaveSummary(ctx context.Context, summary domain.Summary) error
 	CompleteProcessing(ctx context.Context, meetingID uuid.UUID) error
@@ -101,17 +103,34 @@ func (p *Processor) Process(ctx context.Context, meetingID uuid.UUID) error {
 		"file_name", meeting.FileName,
 	)
 
-	transcription, err := p.transcribe(taskCtx, meeting)
+	transcription, err := p.existingTranscription(taskCtx, meeting)
 	if err != nil {
 		return p.fail(ctx, meetingID, err)
 	}
 
-	summary, err := p.summarize(taskCtx, meeting, transcription.Text)
+	if transcription.Text == "" {
+		transcription, err = p.transcribe(taskCtx, meeting)
+		if err != nil {
+			return p.fail(ctx, meetingID, err)
+		}
+	}
+
+	summary, err := p.existingSummary(taskCtx, meeting)
 	if err != nil {
 		return p.fail(ctx, meetingID, err)
 	}
 
-	if err := p.store.CompleteProcessing(taskCtx, meetingID); err != nil {
+	if summary.Text == "" {
+		summary, err = p.summarize(taskCtx, meeting, transcription.Text)
+		if err != nil {
+			return p.fail(ctx, meetingID, err)
+		}
+	}
+
+	saveCtx, cancelSave := saveContext(ctx)
+	defer cancelSave()
+
+	if err := p.store.CompleteProcessing(saveCtx, meetingID); err != nil {
 		return p.fail(ctx, meetingID, fmt.Errorf("фиксация завершения: %w", err))
 	}
 
@@ -121,6 +140,64 @@ func (p *Processor) Process(ctx context.Context, meetingID uuid.UUID) error {
 	)
 
 	return nil
+}
+
+// saveContext возвращает контекст для записи результата в базу.
+//
+// Отмена задачи (таймаут или остановка) не должна съедать уже полученный ответ
+// внешнего сервиса: он оплачен и его нужно сохранить. Без отмены, но с коротким
+// пределом, чтобы запись не висела бесконечно. Values сохраняются.
+func saveContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), failSaveTimeout)
+}
+
+// existingTranscription возвращает уже сохранённую транскрипцию, если она есть.
+//
+// Повтор обработки после сбоя выжимки не должен заново вызывать speech-клиент:
+// транскрипция остаётся в базе после SaveTranscription и переживает retry.
+// ErrNotFound — нормальный случай, значит распознавание ещё не выполнялось.
+func (p *Processor) existingTranscription(ctx context.Context, meeting domain.Meeting) (domain.Transcription, error) {
+	transcription, err := p.store.GetTranscription(ctx, meeting.ID, meeting.UserID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.Transcription{}, nil
+		}
+		return domain.Transcription{}, fmt.Errorf("чтение сохранённой транскрипции: %w", err)
+	}
+
+	if strings.TrimSpace(transcription.Text) != "" {
+		p.log.Info("используется сохранённая транскрипция",
+			"meeting_id", meeting.ID.String(),
+			"provider", transcription.Provider,
+		)
+		return transcription, nil
+	}
+
+	return domain.Transcription{}, nil
+}
+
+// existingSummary возвращает уже сохранённую выжимку, если она есть.
+//
+// Симметрично транскрипции: встреча, упавшая на фиксации завершения, не должна
+// заново ходить в LLM, если выжимка уже лежит в базе.
+func (p *Processor) existingSummary(ctx context.Context, meeting domain.Meeting) (domain.Summary, error) {
+	summary, err := p.store.GetSummary(ctx, meeting.ID, meeting.UserID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.Summary{}, nil
+		}
+		return domain.Summary{}, fmt.Errorf("чтение сохранённой выжимки: %w", err)
+	}
+
+	if strings.TrimSpace(summary.Text) != "" {
+		p.log.Info("используется сохранённая выжимка",
+			"meeting_id", meeting.ID.String(),
+			"provider", summary.Provider,
+		)
+		return summary, nil
+	}
+
+	return domain.Summary{}, nil
 }
 
 // transcribe получает текст встречи и сохраняет его.
@@ -199,7 +276,10 @@ func (p *Processor) summarize(ctx context.Context, meeting domain.Meeting, trans
 		CreatedAt: time.Now().UTC(),
 	}
 
-	if err := p.store.SaveSummary(ctx, summary); err != nil {
+	saveCtx, cancelSave := saveContext(ctx)
+	defer cancelSave()
+
+	if err := p.store.SaveSummary(saveCtx, summary); err != nil {
 		return domain.Summary{}, fmt.Errorf("сохранение выжимки: %w", err)
 	}
 

@@ -25,6 +25,8 @@ var envKeys = []string{
 	"WORKER_CONCURRENCY",
 	"WORKER_QUEUE_SIZE",
 	"TASK_TIMEOUT",
+	"WORKER_POLL_INTERVAL",
+	"MAX_FILE_SIZE",
 	"CONFIG_FILE",
 }
 
@@ -85,6 +87,12 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Worker.TaskTimeout != defaultTaskTimeout {
 		t.Errorf("Worker.TaskTimeout = %s, ожидалось %s", cfg.Worker.TaskTimeout, defaultTaskTimeout)
 	}
+	if cfg.Worker.PollInterval != defaultPollInterval {
+		t.Errorf("Worker.PollInterval = %s, ожидалось %s", cfg.Worker.PollInterval, defaultPollInterval)
+	}
+	if cfg.MaxFileSize != defaultMaxFileSize {
+		t.Errorf("MaxFileSize = %d, ожидалось %d", cfg.MaxFileSize, defaultMaxFileSize)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -103,6 +111,8 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("WORKER_CONCURRENCY", "7")
 	t.Setenv("WORKER_QUEUE_SIZE", "128")
 	t.Setenv("TASK_TIMEOUT", "5m")
+	t.Setenv("WORKER_POLL_INTERVAL", "1s")
+	t.Setenv("MAX_FILE_SIZE", "1048576")
 
 	cfg, err := Load()
 	if err != nil {
@@ -152,6 +162,12 @@ func TestLoadOverrides(t *testing.T) {
 	if cfg.Worker.TaskTimeout != 5*time.Minute {
 		t.Errorf("Worker.TaskTimeout = %s, ожидалось 5m", cfg.Worker.TaskTimeout)
 	}
+	if cfg.Worker.PollInterval != time.Second {
+		t.Errorf("Worker.PollInterval = %s, ожидалось 1s", cfg.Worker.PollInterval)
+	}
+	if cfg.MaxFileSize != 1048576 {
+		t.Errorf("MaxFileSize = %d, ожидалось 1048576", cfg.MaxFileSize)
+	}
 }
 
 func TestLoadInvalid(t *testing.T) {
@@ -176,6 +192,10 @@ func TestLoadInvalid(t *testing.T) {
 		{name: "слишком много обработчиков", key: "WORKER_CONCURRENCY", value: "500"},
 		{name: "нулевая очередь", key: "WORKER_QUEUE_SIZE", value: "0"},
 		{name: "таймаут задачи без единиц", key: "TASK_TIMEOUT", value: "600"},
+		{name: "интервал опроса ниже диапазона", key: "WORKER_POLL_INTERVAL", value: "1ms"},
+		{name: "интервал опроса выше диапазона", key: "WORKER_POLL_INTERVAL", value: "1m"},
+		{name: "слишком маленький файл", key: "MAX_FILE_SIZE", value: "1024"},
+		{name: "слишком большой файл", key: "MAX_FILE_SIZE", value: "10737418241"},
 	}
 
 	for _, tc := range cases {

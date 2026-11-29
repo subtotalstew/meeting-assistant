@@ -142,16 +142,15 @@ func (s *Store) ClaimTasks(ctx context.Context, limit int) ([]uuid.UUID, error) 
 		if err != nil {
 			return fmt.Errorf("выборка задач из очереди: %w", err)
 		}
+		defer rows.Close()
 
 		for rows.Next() {
 			var meetingID uuid.UUID
 			if err := rows.Scan(&meetingID); err != nil {
-				rows.Close()
 				return fmt.Errorf("чтение идентификатора встречи: %w", err)
 			}
 			claimed = append(claimed, meetingID)
 		}
-		rows.Close()
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("чтение задач из очереди: %w", err)
 		}
@@ -336,16 +335,15 @@ func (s *Store) ReclaimStale(ctx context.Context, lease time.Duration) ([]uuid.U
 		if err != nil {
 			return fmt.Errorf("выборка зависших задач: %w", err)
 		}
+		defer rows.Close()
 
 		for rows.Next() {
 			var meetingID uuid.UUID
 			if err := rows.Scan(&meetingID); err != nil {
-				rows.Close()
 				return fmt.Errorf("чтение идентификатора встречи: %w", err)
 			}
 			reclaimed = append(reclaimed, meetingID)
 		}
-		rows.Close()
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("чтение зависших задач: %w", err)
 		}

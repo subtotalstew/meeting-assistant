@@ -41,12 +41,12 @@ func (s *Store) Stats(ctx context.Context, userID uuid.UUID) (domain.Stats, erro
 	if err != nil {
 		return domain.Stats{}, fmt.Errorf("статистика по статусам: %w", err)
 	}
+	defer rows.Close()
 
 	for rows.Next() {
 		var status string
 		var count int
 		if err := rows.Scan(&status, &count); err != nil {
-			rows.Close()
 			return domain.Stats{}, fmt.Errorf("чтение статистики по статусам: %w", err)
 		}
 		stats.ByStatus[domain.Status(status)] = count
@@ -54,10 +54,8 @@ func (s *Store) Stats(ctx context.Context, userID uuid.UUID) (domain.Stats, erro
 	}
 
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return domain.Stats{}, fmt.Errorf("статистика по статусам: %w", err)
 	}
-	rows.Close()
 
 	var averageSeconds float64
 	if err := s.pool.QueryRow(ctx, qAverageProcessingTime, userID).Scan(&averageSeconds); err != nil {

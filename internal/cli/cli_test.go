@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -25,7 +26,7 @@ type fakeService struct {
 	summaryFunc       func(ctx context.Context, userID, meetingID uuid.UUID) (domain.Summary, error)
 	searchFunc        func(ctx context.Context, userID uuid.UUID, query string) ([]domain.SearchHit, error)
 	askFunc           func(ctx context.Context, userID, meetingID uuid.UUID, question string) (string, error)
-	retryFunc         func(ctx context.Context, userID, meetingID uuid.UUID) (domain.Meeting, error)
+	retryFunc         func(ctx context.Context, userID, meetingID uuid.UUID) (service.RetryResult, error)
 	deleteMeetingFunc func(ctx context.Context, userID, meetingID uuid.UUID) error
 	statsFunc         func(ctx context.Context, userID uuid.UUID) (domain.Stats, error)
 }
@@ -88,10 +89,12 @@ func (f *fakeService) Ask(ctx context.Context, userID, meetingID uuid.UUID, ques
 
 // fakeWorker фиксирует запуск и восстановление фоновой обработки.
 type fakeWorker struct {
-	mu        sync.Mutex
-	started   bool
-	recovered bool
-	onStart   func()
+	mu           sync.Mutex
+	started      bool
+	recovered    bool
+	stopped      bool
+	stopDeadline time.Time
+	onStart      func()
 }
 
 func (w *fakeWorker) Start(context.Context) {
@@ -105,7 +108,12 @@ func (w *fakeWorker) Start(context.Context) {
 	}
 }
 
-func (w *fakeWorker) Stop(context.Context) error {
+func (w *fakeWorker) Stop(ctx context.Context) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.stopped = true
+	w.stopDeadline, _ = ctx.Deadline()
 	return nil
 }
 
@@ -122,12 +130,24 @@ func (w *fakeWorker) state() (bool, bool) {
 	return w.started, w.recovered
 }
 
+func (w *fakeWorker) stopInfo() (bool, time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.stopped, w.stopDeadline
+}
+
 // run выполняет CLI с заданными аргументами и возвращает вывод.
 func run(t *testing.T, svc Service, worker Worker, args ...string) (string, string, error) {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-	err := Execute(context.Background(), svc, worker, args, &stdout, &stderr)
+	err := Execute(context.Background(), Options{
+		Service: svc,
+		Worker:  worker,
+		Args:    args,
+		Stdout:  &stdout,
+		Stderr:  &stderr,
+	})
 	return stdout.String(), stderr.String(), err
 }
 
@@ -203,7 +223,13 @@ func TestServeStartsWorkerAndRecovers(t *testing.T) {
 	}}
 
 	var stdout bytes.Buffer
-	err := Execute(ctx, &fakeService{}, worker, []string{"serve"}, &stdout, &bytes.Buffer{})
+	err := Execute(ctx, Options{
+		Service: &fakeService{},
+		Worker:  worker,
+		Args:    []string{"serve"},
+		Stdout:  &stdout,
+		Stderr:  &bytes.Buffer{},
+	})
 	if err != nil {
 		t.Fatalf("serve вернул ошибку: %v", err)
 	}
@@ -220,6 +246,38 @@ func TestServeStartsWorkerAndRecovers(t *testing.T) {
 func TestServeWithoutWorker(t *testing.T) {
 	if _, _, err := run(t, &fakeService{}, nil, "serve"); err == nil {
 		t.Fatal("ожидалась ошибка об отсутствии пула")
+	}
+}
+
+// Выход из оболочки останавливает пул с таймаутом из конфигурации,
+// а не с захардкоженным значением.
+func TestShellStopsWorkerWithConfiguredTimeout(t *testing.T) {
+	worker := &fakeWorker{}
+	svc := userStub(t)
+
+	app := newApp(Options{
+		Service:         svc,
+		Worker:          worker,
+		Stdout:          &bytes.Buffer{},
+		Stderr:          &bytes.Buffer{},
+		ShutdownTimeout: 3 * time.Second,
+	})
+	app.userID = "alice"
+	app.shell = true
+
+	start := time.Now()
+	if err := app.runShellAndStop(context.Background(), "alice"); err != nil {
+		t.Fatalf("оболочка вернула ошибку: %v", err)
+	}
+
+	stopped, deadline := worker.stopInfo()
+	if !stopped {
+		t.Fatal("после выхода из оболочки пул должен быть остановлен")
+	}
+
+	got := deadline.Sub(start)
+	if got < 2*time.Second || got > 4*time.Second {
+		t.Errorf("таймаут остановки пула %s, ожидался около 3s из конфигурации", got)
 	}
 }
 
@@ -292,9 +350,9 @@ func TestFormatHelpers(t *testing.T) {
 	}
 }
 
-func (f *fakeService) Retry(ctx context.Context, userID, meetingID uuid.UUID) (domain.Meeting, error) {
+func (f *fakeService) Retry(ctx context.Context, userID, meetingID uuid.UUID) (service.RetryResult, error) {
 	if f.retryFunc == nil {
-		return domain.Meeting{}, errors.New("Retry не ожидался в этом тесте")
+		return service.RetryResult{}, errors.New("Retry не ожидался в этом тесте")
 	}
 	return f.retryFunc(ctx, userID, meetingID)
 }

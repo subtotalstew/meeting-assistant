@@ -160,27 +160,46 @@ func (s *Service) Summary(ctx context.Context, userID, meetingID uuid.UUID) (dom
 	return summary, nil
 }
 
+// RetryResult — итог команды retry.
+//
+// AlreadyPending отличает «встреча уже ждёт обработки» от реальной повторной
+// постановки: в первом случае команда ничего не изменила и не должна
+// отчитываться об успехе.
+type RetryResult struct {
+	Meeting        domain.Meeting
+	AlreadyPending bool
+}
+
 // Retry возвращает встречу в очередь обработки.
 //
 // Повтор разрешён для failed и created: первая попытка могла упасть из-за
 // недоступности внешнего сервиса, а created означает, что задача ещё не
 // обрабатывалась. Успешную встречу перезапускать нельзя — это защита от
 // потери уже полученного результата.
-func (s *Service) Retry(ctx context.Context, userID, meetingID uuid.UUID) (domain.Meeting, error) {
+//
+// Для created задача уже в очереди, и её подхватит serve. Повторно ставить её
+// из другого процесса бессмысленно: пул в нём не запущен, Enqueue вернёт
+// ErrStopped. Поэтому такой случай возвращается как AlreadyPending.
+func (s *Service) Retry(ctx context.Context, userID, meetingID uuid.UUID) (RetryResult, error) {
 	meeting, err := s.repo.GetMeeting(ctx, meetingID, userID)
 	if err != nil {
-		return domain.Meeting{}, err
+		return RetryResult{}, err
 	}
 
 	switch meeting.Status {
 	case domain.StatusFailed:
 		if err := s.repo.ResetForRetry(ctx, meetingID); err != nil {
-			return domain.Meeting{}, err
+			return RetryResult{}, err
 		}
 	case domain.StatusCreated:
-		// Задача уже в очереди, достаточно поставить её ещё раз.
+		s.log.Info("встреча уже ожидает обработки, повтор не нужен",
+			"meeting_id", meetingID.String(),
+			"user_id", userID.String(),
+		)
+
+		return RetryResult{Meeting: meeting, AlreadyPending: true}, nil
 	default:
-		return domain.Meeting{}, fmt.Errorf(
+		return RetryResult{}, fmt.Errorf(
 			"%w: встреча в статусе %s, повтор не требуется",
 			domain.ErrInvalidTransition, meeting.Status,
 		)
@@ -202,7 +221,7 @@ func (s *Service) Retry(ctx context.Context, userID, meetingID uuid.UUID) (domai
 	meeting.Status = domain.StatusCreated
 	meeting.Error = ""
 
-	return meeting, nil
+	return RetryResult{Meeting: meeting}, nil
 }
 
 // DeleteMeeting удаляет встречу пользователя вместе со связанными данными.

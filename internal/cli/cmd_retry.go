@@ -29,25 +29,29 @@ func (a *App) retryCommand() *cobra.Command {
 				return err
 			}
 
-			meeting, err := a.svc.Retry(cmd.Context(), user.ID, meetingID)
+			result, err := a.svc.Retry(cmd.Context(), user.ID, meetingID)
 			if err != nil {
 				return err
 			}
 
+			if result.AlreadyPending {
+				return a.printAlreadyPending(result.Meeting)
+			}
+
 			if !a.waitForResult {
-				return a.printRetried(meeting, nil)
+				return a.printRetried(result.Meeting, nil)
 			}
 
 			if err := a.startWorker(cmd.Context()); err != nil {
 				return err
 			}
 
-			status, err := a.waitForCompletion(cmd.Context(), user.ID, meeting.ID)
+			status, err := a.waitForCompletion(cmd.Context(), user.ID, result.Meeting.ID)
 			if err != nil {
 				return err
 			}
 
-			return a.printRetried(meeting, &status)
+			return a.printRetried(result.Meeting, &status)
 		},
 	}
 
@@ -67,8 +71,9 @@ func (a *App) printRetried(meeting domain.Meeting, status *service.MeetingStatus
 
 	if out.json {
 		payload := map[string]any{
-			"id":     meeting.ID.String(),
-			"status": finalStatus.String(),
+			"id":              meeting.ID.String(),
+			"status":          finalStatus.String(),
+			"already_pending": false,
 		}
 		if errText != "" {
 			payload["error"] = errText
@@ -82,6 +87,26 @@ func (a *App) printRetried(meeting domain.Meeting, status *service.MeetingStatus
 	if finalStatus == domain.StatusFailed {
 		a.printf("ошибка: %s\n", orEmpty(errText))
 	}
+
+	return nil
+}
+
+// printAlreadyPending сообщает, что встреча и так ждёт обработки.
+//
+// Ветка нужна, чтобы пользователь не принимал no-op за успешный повтор:
+// диспетчер serve заберёт задачу сам, без вмешательства команды.
+func (a *App) printAlreadyPending(meeting domain.Meeting) error {
+	out := a.printer()
+
+	if out.json {
+		return out.writeJSON(map[string]any{
+			"id":              meeting.ID.String(),
+			"status":          meeting.Status.String(),
+			"already_pending": true,
+		})
+	}
+
+	a.printf("встреча %s уже ожидает обработки, повтор не нужен\n", meeting.ID)
 
 	return nil
 }

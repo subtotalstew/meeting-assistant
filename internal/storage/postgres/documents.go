@@ -64,19 +64,23 @@ LIMIT $3`
 // Нужен, когда полнотекстовый поиск ничего не нашёл: он ищет по лексемам, поэтому
 // запрос «рели» не найдёт «релиз». Подстрока закрывает этот случай, а LIMIT
 // не даёт одному запросу вытянуть все материалы пользователя.
-var qSearchMeetingsSubstring = fmt.Sprintf(`
+//
+// Длина фрагмента ($4) — параметр, а не склейка через fmt.Sprintf: SQL остаётся
+// статической строкой, и случайная замена константы переменной не превратится
+// в инъекцию.
+const qSearchMeetingsSubstring = `
 SELECT m.id,
        m.title,
        m.status,
        m.created_at,
-       COALESCE(NULLIF(left(t.text, %[1]d), ''), left(s.text, %[1]d), '') AS snippet
+       COALESCE(NULLIF(left(t.text, $4), ''), left(s.text, $4), '') AS snippet
 FROM meetings m
 LEFT JOIN transcriptions t ON t.meeting_id = m.id
 LEFT JOIN summaries s ON s.meeting_id = m.id
 WHERE m.user_id = $1
   AND (t.text ILIKE $2 ESCAPE '\' OR s.text ILIKE $2 ESCAPE '\' OR m.title ILIKE $2 ESCAPE '\')
 ORDER BY m.created_at DESC
-LIMIT $3`, searchSnippetLen)
+LIMIT $3`
 
 const qInsertQuestion = `
 INSERT INTO qa_history (id, meeting_id, user_id, question, answer, created_at)
@@ -139,7 +143,7 @@ func (s *Store) SearchMeetings(ctx context.Context, userID uuid.UUID, query stri
 		limit = defaultSearchLimit
 	}
 
-	hits, err := s.search(ctx, qSearchMeetingsFullText, userID, query, limit)
+	hits, err := s.search(ctx, qSearchMeetingsFullText, limit, userID, query)
 	if err != nil {
 		return nil, err
 	}
@@ -149,12 +153,16 @@ func (s *Store) SearchMeetings(ctx context.Context, userID uuid.UUID, query stri
 
 	pattern := "%" + escapeLike(query) + "%"
 
-	return s.search(ctx, qSearchMeetingsSubstring, userID, pattern, limit)
+	return s.search(ctx, qSearchMeetingsSubstring, limit, userID, pattern, searchSnippetLen)
 }
 
 // search выполняет один из поисковых запросов и читает результат.
-func (s *Store) search(ctx context.Context, query string, userID uuid.UUID, argument any, limit int) ([]domain.SearchHit, error) {
-	rows, err := s.pool.Query(ctx, query, userID, argument, limit)
+//
+// limit — третий аргумент запроса (параметр $3), но внутрь SQL попадает он,
+// а не число аргументов: второй параметр у запросов разный (поисковый запрос
+// или шаблон подстроки), поэтому сигнатура не может перечислять их поимённо.
+func (s *Store) search(ctx context.Context, query string, limit int, args ...any) ([]domain.SearchHit, error) {
+	rows, err := s.pool.Query(ctx, query, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("поиск по встречам: %w", err)
 	}

@@ -40,8 +40,10 @@ worker:
   concurrency: 6
   queue_size: 128
   task_timeout: 5m
+  poll_interval: 1s
 shutdown_timeout: 20s
 auto_migrate: false
+max_file_size: 1048576
 `
 
 func TestLoadFromFile(t *testing.T) {
@@ -77,11 +79,17 @@ func TestLoadFromFile(t *testing.T) {
 	if cfg.Worker.Concurrency != 6 || cfg.Worker.QueueSize != 128 || cfg.Worker.TaskTimeout != 5*time.Minute {
 		t.Errorf("Worker = %+v", cfg.Worker)
 	}
+	if cfg.Worker.PollInterval != time.Second {
+		t.Errorf("Worker.PollInterval = %s, ожидалось 1s", cfg.Worker.PollInterval)
+	}
 	if cfg.ShutdownTimeout != 20*time.Second {
 		t.Errorf("ShutdownTimeout = %s", cfg.ShutdownTimeout)
 	}
 	if cfg.AutoMigrate {
 		t.Error("AutoMigrate = true, ожидалось false")
+	}
+	if cfg.MaxFileSize != 1048576 {
+		t.Errorf("MaxFileSize = %d, ожидалось 1048576", cfg.MaxFileSize)
 	}
 }
 
@@ -155,6 +163,16 @@ func TestFileErrors(t *testing.T) {
 			name:    "неизвестный уровень логов",
 			content: "logging:\n  level: loud\n",
 			wantIn:  "logging.level",
+		},
+		{
+			name:    "неизвестный формат логов",
+			content: "logging:\n  format: yaml\n",
+			wantIn:  "logging.format",
+		},
+		{
+			name:    "слишком маленький предел файла",
+			content: "max_file_size: 1024\n",
+			wantIn:  "max_file_size",
 		},
 		{
 			name:    "битый yaml",

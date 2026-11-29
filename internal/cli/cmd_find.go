@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 )
 
@@ -10,18 +12,22 @@ const findPreviewLen = 80
 // findCommand ищет встречи по ключевому слову или фразе.
 func (a *App) findCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:   "find <keyword>",
+		Use:   "find <query...>",
 		Short: "Найти встречи по ключевому слову или фразе",
 		Long: `Ищет в транскрипциях, кратких выжимках и названиях встреч текущего пользователя.
-Поиск по чужим встречам невозможен: фильтр по пользователю стоит в самом запросе.`,
-		Args: cobra.ExactArgs(1),
+Поиск по чужим встречам невозможен: фильтр по пользователю стоит в самом запросе.
+
+Многословный запрос можно не заключать в кавычки: find планирование спринта`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			user, err := a.currentUser(cmd.Context())
 			if err != nil {
 				return err
 			}
 
-			hits, err := a.svc.Search(cmd.Context(), user.ID, args[0])
+			query := strings.Join(args, " ")
+
+			hits, err := a.svc.Search(cmd.Context(), user.ID, query)
 			if err != nil {
 				return err
 			}
@@ -43,7 +49,7 @@ func (a *App) findCommand() *cobra.Command {
 			}
 
 			if len(hits) == 0 {
-				a.printf("по запросу %q ничего не найдено\n", args[0])
+				a.printf("по запросу %q ничего не найдено\n", query)
 				return nil
 			}
 

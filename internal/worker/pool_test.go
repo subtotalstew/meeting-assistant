@@ -13,7 +13,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// countingProcessor считает одновременные обработки и запоминает пиковое значение.
+// countingProcessor считает одновременные обработки и запоминает пиковое значение,
+// а также сколько раз обработана каждая встреча.
 type countingProcessor struct {
 	delay time.Duration
 	err   error
@@ -21,15 +22,20 @@ type countingProcessor struct {
 	mu       sync.Mutex
 	inFlight int
 	maxSeen  int
+	perTask  map[uuid.UUID]int
 	handled  atomic.Int64
 }
 
-func (c *countingProcessor) Process(ctx context.Context, _ uuid.UUID) error {
+func (c *countingProcessor) Process(ctx context.Context, meetingID uuid.UUID) error {
 	c.mu.Lock()
 	c.inFlight++
 	if c.inFlight > c.maxSeen {
 		c.maxSeen = c.inFlight
 	}
+	if c.perTask == nil {
+		c.perTask = make(map[uuid.UUID]int)
+	}
+	c.perTask[meetingID]++
 	c.mu.Unlock()
 
 	defer func() {
@@ -57,6 +63,13 @@ func (c *countingProcessor) peak() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.maxSeen
+}
+
+// count возвращает, сколько раз обработана встреча.
+func (c *countingProcessor) count(meetingID uuid.UUID) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.perTask[meetingID]
 }
 
 func testLogger() *slog.Logger {
@@ -357,7 +370,8 @@ func (f *fakeRecoveryStore) ReclaimStale(_ context.Context, lease time.Duration)
 
 func TestPoolRecoverEnqueuesPendingTasks(t *testing.T) {
 	processor := &countingProcessor{}
-	store := &fakeRecoveryStore{ids: []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}}
+	ids := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
+	store := &fakeRecoveryStore{ids: append([]uuid.UUID(nil), ids...)}
 
 	pool := NewPool(processor, store, testLogger(), Config{Concurrency: 2, QueueSize: 8})
 	pool.Start(context.Background())
@@ -375,6 +389,46 @@ func TestPoolRecoverEnqueuesPendingTasks(t *testing.T) {
 
 	if store.limit != 8 {
 		t.Errorf("предел восстановления = %d, ожидался размер очереди 8", store.limit)
+	}
+
+	for _, meetingID := range ids {
+		if got := processor.count(meetingID); got != 1 {
+			t.Errorf("встреча %s обработана %d раз, ожидалась один", meetingID, got)
+		}
+	}
+}
+
+// Диспетчер и Recover работают одновременно: RecoverPending возвращает задачи
+// в created, и следующий ClaimTasks находит те же строки. Без локальной отметки
+// в Recover одна встреча попала бы в канал дважды и обрабатывалась параллельно.
+func TestPoolRecoverDoesNotDuplicateClaimedTasks(t *testing.T) {
+	processor := &countingProcessor{delay: 30 * time.Millisecond}
+	meetingID := uuid.New()
+
+	// Хранилище отдаёт одну и ту же встречу и в RecoverPending, и в ClaimTasks.
+	store := &fakeRecoveryStore{ids: []uuid.UUID{meetingID}}
+
+	pool := NewPool(processor, store, testLogger(), Config{
+		Concurrency:  4,
+		QueueSize:    8,
+		PollInterval: 10 * time.Millisecond,
+	})
+	pool.Start(context.Background())
+	defer func() {
+		if err := pool.Stop(context.Background()); err != nil {
+			t.Errorf("Stop(): %v", err)
+		}
+	}()
+
+	if err := pool.Recover(context.Background()); err != nil {
+		t.Fatalf("Recover(): %v", err)
+	}
+
+	waitFor(t, 5*time.Second, func() bool { return processor.handled.Load() >= 1 })
+	time.Sleep(150 * time.Millisecond)
+
+	if got := processor.count(meetingID); got != 1 {
+		t.Fatalf("встреча обработана %d раз, ожидалась один", got)
 	}
 }
 

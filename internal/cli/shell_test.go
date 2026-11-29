@@ -26,7 +26,7 @@ func runShellWithPump(t *testing.T, svc Service, worker Worker, input string, st
 
 	var stdout bytes.Buffer
 
-	app := newApp(svc, worker, &stdout, &bytes.Buffer{})
+	app := newApp(Options{Service: svc, Worker: worker, Stdout: &stdout, Stderr: &bytes.Buffer{}})
 	app.userID = "alice"
 	app.shell = true
 
@@ -253,7 +253,7 @@ func TestShellStartsWorker(t *testing.T) {
 	worker := &fakeWorker{}
 	svc := userStub(t)
 
-	app := newApp(svc, worker, &bytes.Buffer{}, &bytes.Buffer{})
+	app := newApp(Options{Service: svc, Worker: worker, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
 	app.userID = "alice"
 	app.shell = true
 

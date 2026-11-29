@@ -157,9 +157,12 @@ sequenceDiagram
     D->>DB: ClaimTasks (FOR UPDATE SKIP LOCKED)
     DB-->>D: meeting_id, status -> processing
     D->>P: meetingID в канал
-    P->>C: Transcribe
-    C-->>P: текст
-    P->>DB: INSERT transcription + статус transcribed
+    P->>DB: SELECT transcription (есть ли с прошлой попытки)
+    alt транскрипции ещё нет
+        P->>C: Transcribe
+        C-->>P: текст
+        P->>DB: INSERT transcription + статус transcribed
+    end
     P->>C: Summarize
     C-->>P: выжимка
     P->>DB: INSERT summary + summarized, затем completed

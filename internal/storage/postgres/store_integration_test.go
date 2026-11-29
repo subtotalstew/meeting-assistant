@@ -808,6 +808,10 @@ func TestIntegrationSearchFullTextAndSubstring(t *testing.T) {
 	if len(hits) != 1 {
 		t.Fatalf("по подстроке найдено %d встреч, ожидалась 1", len(hits))
 	}
+	// Длина фрагмента — параметр запроса, а не склейка через fmt.Sprintf.
+	if got := len([]rune(hits[0].Snippet)); got > searchSnippetLen {
+		t.Errorf("фрагмент длиной %d, предел %d", got, searchSnippetLen)
+	}
 
 	// Ничего не найдено ни одним способом.
 	hits, err = store.SearchMeetings(ctx, user.ID, "ипотека", 10)

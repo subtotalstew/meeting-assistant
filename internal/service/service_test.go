@@ -488,8 +488,11 @@ func TestRetryResetsFailedMeeting(t *testing.T) {
 	if !reset {
 		t.Error("задача не сброшена для повтора")
 	}
-	if meeting.Status != domain.StatusCreated {
-		t.Errorf("статус после повтора = %q, ожидался created", meeting.Status)
+	if meeting.AlreadyPending {
+		t.Error("после сброса failed встреча должна быть заново поставлена в очередь")
+	}
+	if meeting.Meeting.Status != domain.StatusCreated {
+		t.Errorf("статус после повтора = %q, ожидался created", meeting.Meeting.Status)
 	}
 	if len(queue.enqueued) != 1 || queue.enqueued[0] != meetingID {
 		t.Errorf("в очередь поставлено %v, ожидалась %s", queue.enqueued, meetingID)
@@ -513,7 +516,9 @@ func TestRetryRejectsCompletedMeeting(t *testing.T) {
 	}
 }
 
-func TestRetryForQueuedMeetingOnlyEnqueues(t *testing.T) {
+// Встреча в created уже ждёт обработки: повтор не ставит её в очередь
+// и честно сообщает об этом вызывающему.
+func TestRetryForQueuedMeetingReportsAlreadyPending(t *testing.T) {
 	meetingID := uuid.New()
 	queue := &fakeQueue{}
 
@@ -526,13 +531,17 @@ func TestRetryForQueuedMeetingOnlyEnqueues(t *testing.T) {
 		},
 	}
 
-	if _, err := newTestService(repo, queue, DefaultOptions()).
-		Retry(context.Background(), uuid.New(), meetingID); err != nil {
+	result, err := newTestService(repo, queue, DefaultOptions()).
+		Retry(context.Background(), uuid.New(), meetingID)
+	if err != nil {
 		t.Fatalf("Retry() вернул ошибку: %v", err)
 	}
 
-	if len(queue.enqueued) != 1 {
-		t.Errorf("задача не поставлена в очередь: %v", queue.enqueued)
+	if !result.AlreadyPending {
+		t.Error("ожидался признак уже ожидающей обработки встречи")
+	}
+	if len(queue.enqueued) != 0 {
+		t.Errorf("встречу в created не нужно ставить в очередь повторно: %v", queue.enqueued)
 	}
 }
 
