@@ -253,6 +253,14 @@ func (s *Service) DeleteMeeting(ctx context.Context, userID, meetingID uuid.UUID
 // Проверки делаются до создания встречи: лучше отказать сразу, чем показать
 // пользователю встречу, которая гарантированно упадёт в обработке.
 func (s *Service) validateFile(path string) error {
+	return ValidateFile(path, s.opts)
+}
+
+// ValidateFile проверяет файл встречи по тем же правилам, что load.
+//
+// Экспортируется, чтобы клиентская часть (отдельный бинарь) отклоняла файл
+// до отправки на сервер: та же ошибка, без лишнего запроса и загрузки.
+func ValidateFile(path string, opts Options) error {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return fmt.Errorf("%w: не указан путь к файлу", domain.ErrValidation)
@@ -274,22 +282,22 @@ func (s *Service) validateFile(path string) error {
 		return fmt.Errorf("%w: файл пустой: %s", domain.ErrValidation, path)
 	}
 
-	if s.opts.MaxFileSize > 0 && info.Size() > s.opts.MaxFileSize {
-		return fmt.Errorf("%w: файл больше %d МиБ", domain.ErrValidation, s.opts.MaxFileSize>>20)
+	if opts.MaxFileSize > 0 && info.Size() > opts.MaxFileSize {
+		return fmt.Errorf("%w: файл больше %d МиБ", domain.ErrValidation, opts.MaxFileSize>>20)
 	}
 
 	extension := strings.ToLower(filepath.Ext(path))
-	if !s.extensionAllowed(extension) {
+	if !extensionAllowed(extension, opts.AllowedExtensions) {
 		return fmt.Errorf("%w: формат %q не поддерживается, допустимые: %s",
-			domain.ErrValidation, extension, strings.Join(s.opts.AllowedExtensions, ", "))
+			domain.ErrValidation, extension, strings.Join(opts.AllowedExtensions, ", "))
 	}
 
 	return nil
 }
 
-func (s *Service) extensionAllowed(extension string) bool {
-	for _, allowed := range s.opts.AllowedExtensions {
-		if strings.EqualFold(allowed, extension) {
+func extensionAllowed(extension string, allowed []string) bool {
+	for _, candidate := range allowed {
+		if strings.EqualFold(candidate, extension) {
 			return true
 		}
 	}
