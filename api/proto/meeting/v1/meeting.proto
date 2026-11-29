@@ -1,0 +1,223 @@
+syntax = "proto3";
+
+package meeting.v1;
+
+option go_package = "github.com/subtotalstew/meeting-assistant/internal/api/proto/meetingv1;meetingv1";
+
+// MeetingService — контракт между отдельным клиентским бинарём и сервером.
+//
+// Все методы работают от имени пользователя: user_id передаётся явно.
+// Это не аутентификация, а адресация данных — фильтр по владельцу
+// по-прежнему стоит в SQL на сервере.
+service MeetingService {
+  // EnsureUser регистрирует пользователя по внешнему идентификатору
+  // и возвращает существующего при повторном вызове.
+  rpc EnsureUser(EnsureUserRequest) returns (EnsureUserResponse);
+
+  // CreateMeeting принимает файл встречи потоком и ставит задачу в очередь.
+  // Файл идёт отдельным сообщением-потоком, поэтому большие записи
+  // не загружаются в память целиком ни на клиенте, ни на сервере.
+  rpc CreateMeeting(stream CreateMeetingRequest) returns (Meeting);
+
+  // ListMeetings отдаёт встречи пользователя.
+  rpc ListMeetings(ListMeetingsRequest) returns (ListMeetingsResponse);
+
+  // GetStatus отдаёт состояние обработки встречи.
+  rpc GetStatus(GetStatusRequest) returns (MeetingStatus);
+
+  // GetTranscription отдаёт транскрипцию встречи.
+  rpc GetTranscription(GetTranscriptionRequest) returns (Transcription);
+
+  // GetSummary отдаёт краткую выжимку встречи.
+  rpc GetSummary(GetSummaryRequest) returns (Summary);
+
+  // Search ищет встречи пользователя по тексту.
+  rpc Search(SearchRequest) returns (SearchResponse);
+
+  // Ask задаёт вопрос по материалам встречи.
+  rpc Ask(AskRequest) returns (AskResponse);
+
+  // Retry возвращает встречу в очередь обработки.
+  rpc Retry(RetryRequest) returns (RetryResponse);
+
+  // DeleteMeeting удаляет встречу со связанными данными.
+  rpc DeleteMeeting(DeleteMeetingRequest) returns (DeleteMeetingResponse);
+
+  // Stats отдаёт агрегаты по встречам пользователя.
+  rpc Stats(StatsRequest) returns (StatsResponse);
+}
+
+// Status — статус обработки встречи.
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_CREATED = 1;
+  STATUS_PROCESSING = 2;
+  STATUS_TRANSCRIBED = 3;
+  STATUS_SUMMARIZED = 4;
+  STATUS_COMPLETED = 5;
+  STATUS_FAILED = 6;
+}
+
+message EnsureUserRequest {
+  string external_id = 1;
+}
+
+message EnsureUserResponse {
+  User user = 1;
+}
+
+message User {
+  string id = 1;
+  string external_id = 2;
+  string created_at = 3;
+}
+
+message CreateMeetingRequest {
+  oneof payload {
+    // metadata приходит первым сообщением потока.
+    CreateMeetingMetadata metadata = 1;
+    // chunk — очередной кусок файла.
+    bytes chunk = 2;
+  }
+}
+
+message CreateMeetingMetadata {
+  string user_id = 1;
+  string file_name = 2;
+}
+
+message Meeting {
+  string id = 1;
+  string user_id = 2;
+  string title = 3;
+  string file_name = 4;
+  Status status = 5;
+  string error = 6;
+  string created_at = 7;
+  string updated_at = 8;
+}
+
+message ListMeetingsRequest {
+  string user_id = 1;
+  // limit = 0 означает «по настройкам сервера».
+  int32 limit = 2;
+}
+
+message ListMeetingsResponse {
+  repeated MeetingItem meetings = 1;
+}
+
+message MeetingItem {
+  Meeting meeting = 1;
+  string summary_preview = 2;
+}
+
+message GetStatusRequest {
+  string user_id = 1;
+  string meeting_id = 2;
+}
+
+message MeetingStatus {
+  Meeting meeting = 1;
+  Task task = 2;
+}
+
+message Task {
+  string id = 1;
+  string meeting_id = 2;
+  Status status = 3;
+  int32 attempts = 4;
+  string error = 5;
+  string started_at = 6;
+  string finished_at = 7;
+  string created_at = 8;
+  string updated_at = 9;
+}
+
+message GetTranscriptionRequest {
+  string user_id = 1;
+  string meeting_id = 2;
+}
+
+message Transcription {
+  string meeting_id = 1;
+  string text = 2;
+  string language = 3;
+  string provider = 4;
+  string created_at = 5;
+}
+
+message GetSummaryRequest {
+  string user_id = 1;
+  string meeting_id = 2;
+}
+
+message Summary {
+  string meeting_id = 1;
+  string text = 2;
+  string provider = 3;
+  string created_at = 4;
+}
+
+message SearchRequest {
+  string user_id = 1;
+  string query = 2;
+}
+
+message SearchResponse {
+  repeated SearchHit hits = 1;
+}
+
+message SearchHit {
+  string meeting_id = 1;
+  string title = 2;
+  Status status = 3;
+  string created_at = 4;
+  string snippet = 5;
+}
+
+message AskRequest {
+  string user_id = 1;
+  string meeting_id = 2;
+  string question = 3;
+}
+
+message AskResponse {
+  string answer = 1;
+}
+
+message RetryRequest {
+  string user_id = 1;
+  string meeting_id = 2;
+}
+
+message RetryResponse {
+  Meeting meeting = 1;
+  // already_pending отличает «уже ждёт обработки» от реального повтора.
+  bool already_pending = 2;
+}
+
+message DeleteMeetingRequest {
+  string user_id = 1;
+  string meeting_id = 2;
+}
+
+message DeleteMeetingResponse {}
+
+message StatsRequest {
+  string user_id = 1;
+}
+
+message StatsResponse {
+  int32 total = 1;
+  // by_status — счётчики в порядке жизненного цикла, чтобы клиент
+  // не зависел от порядка map в сериализации.
+  repeated StatusCount by_status = 2;
+  int32 questions = 3;
+  int64 avg_processing_ms = 4;
+}
+
+message StatusCount {
+  Status status = 1;
+  int32 count = 2;
+}
