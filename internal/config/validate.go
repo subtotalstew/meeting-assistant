@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -22,6 +23,10 @@ const (
 
 	// Границы размера файла встречи в байтах: 1 MiB … 10 GiB.
 	maxFileSizeMin, maxFileSizeMax = 1 << 20, 10 << 30
+
+	// Границы числа элементов в списках: list и поиск.
+	listLimitMin, listLimitMax     = 1, 1000
+	searchLimitMin, searchLimitMax = 1, 1000
 )
 
 // span — диапазон длительности.
@@ -146,7 +151,56 @@ func (c Config) validate() error {
 			fmt.Sprintf("вне диапазона [%d, %d] байт", maxFileSizeMin, maxFileSizeMax)))
 	}
 
+	if err := validateExtensions(c.Service.AllowedExtensions); err != nil {
+		errs = append(errs, err)
+	}
+
+	if c.Service.ListLimit < listLimitMin || c.Service.ListLimit > listLimitMax {
+		errs = append(errs, fieldError("service.list_limit", c.Service.ListLimit,
+			fmt.Sprintf("вне диапазона [%d, %d]", listLimitMin, listLimitMax)))
+	}
+
+	if c.Service.SearchLimit < searchLimitMin || c.Service.SearchLimit > searchLimitMax {
+		errs = append(errs, fieldError("service.search_limit", c.Service.SearchLimit,
+			fmt.Sprintf("вне диапазона [%d, %d]", searchLimitMin, searchLimitMax)))
+	}
+
 	return errors.Join(errs...)
+}
+
+// validateExtensions проверяет, что список расширений не пуст и без дублей.
+//
+// Пустой список сделал бы load невозможным, дубли — повод удивиться,
+// откуда в конфиге две одинаковые строки.
+func validateExtensions(extensions []string) error {
+	if len(extensions) == 0 {
+		return fieldError("service.allowed_extensions", extensions, "список пуст")
+	}
+
+	seen := make(map[string]struct{}, len(extensions))
+	for _, extension := range extensions {
+		if !validExtension(extension) {
+			return fieldError("service.allowed_extensions", extension,
+				"расширение должно начинаться с точки и содержать символ, например .ogg")
+		}
+		if _, duplicate := seen[extension]; duplicate {
+			return fieldError("service.allowed_extensions", extension, "расширение повторяется")
+		}
+		seen[extension] = struct{}{}
+	}
+
+	return nil
+}
+
+// validExtension сообщает, что расширение выглядит как ".ogg": точка и хотя бы
+// один осмысленный символ после неё. Точки подряд и значения вроде "-"
+// отсекаются, чтобы опечатка в конфиге не делала load непредсказуемым.
+func validExtension(extension string) bool {
+	if len(extension) < 2 || !strings.HasPrefix(extension, ".") {
+		return false
+	}
+
+	return strings.Trim(extension[1:], ".-_") != ""
 }
 
 // validateClientEndpoint проверяет адрес и модель внешнего клиента.

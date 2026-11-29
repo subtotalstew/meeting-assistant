@@ -10,6 +10,8 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+
+	"github.com/subtotalstew/meeting-assistant/internal/service"
 )
 
 // Оболочка — интерактивный режим CLI: один процесс, один пул, много команд.
@@ -149,7 +151,8 @@ func (a *App) lastMeetingID(ctx context.Context) string {
 		return ""
 	}
 
-	meetings, err := a.svc.ListMeetings(ctx, user.ID)
+	// Limit: 1 — нужна последняя встреча, а не весь список.
+	meetings, err := a.svc.ListMeetings(ctx, user.ID, service.LatestMeetingLimit)
 	if err != nil || len(meetings) == 0 {
 		a.printf("встреч пока нет: загрузите файл командой load <path>\n")
 		return ""

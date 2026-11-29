@@ -20,7 +20,7 @@ import (
 type fakeService struct {
 	ensureUserFunc    func(ctx context.Context, externalID string) (domain.User, error)
 	loadMeetingFunc   func(ctx context.Context, userID uuid.UUID, path string) (domain.Meeting, error)
-	listMeetingsFunc  func(ctx context.Context, userID uuid.UUID) ([]domain.MeetingItem, error)
+	listMeetingsFunc  func(ctx context.Context, userID uuid.UUID, limit int) ([]domain.MeetingItem, error)
 	statusFunc        func(ctx context.Context, userID, meetingID uuid.UUID) (service.MeetingStatus, error)
 	transcriptionFunc func(ctx context.Context, userID, meetingID uuid.UUID) (domain.Transcription, error)
 	summaryFunc       func(ctx context.Context, userID, meetingID uuid.UUID) (domain.Summary, error)
@@ -45,11 +45,11 @@ func (f *fakeService) LoadMeeting(ctx context.Context, userID uuid.UUID, path st
 	return f.loadMeetingFunc(ctx, userID, path)
 }
 
-func (f *fakeService) ListMeetings(ctx context.Context, userID uuid.UUID) ([]domain.MeetingItem, error) {
+func (f *fakeService) ListMeetings(ctx context.Context, userID uuid.UUID, limit int) ([]domain.MeetingItem, error) {
 	if f.listMeetingsFunc == nil {
 		return nil, errors.New("ListMeetings не ожидался в этом тесте")
 	}
-	return f.listMeetingsFunc(ctx, userID)
+	return f.listMeetingsFunc(ctx, userID, limit)
 }
 
 func (f *fakeService) Status(ctx context.Context, userID, meetingID uuid.UUID) (service.MeetingStatus, error) {

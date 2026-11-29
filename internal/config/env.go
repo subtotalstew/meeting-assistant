@@ -95,6 +95,15 @@ func (e *env) apply(cfg *Config) {
 	if value, ok := e.int64InRange("MAX_FILE_SIZE", maxFileSizeMin, maxFileSizeMax); ok {
 		cfg.MaxFileSize = value
 	}
+	if value, ok := e.list("ALLOWED_EXTENSIONS"); ok {
+		cfg.Service.AllowedExtensions = normalizeExtensions(value)
+	}
+	if value, ok := e.intInRange("LIST_LIMIT", listLimitMin, listLimitMax); ok {
+		cfg.Service.ListLimit = value
+	}
+	if value, ok := e.intInRange("SEARCH_LIMIT", searchLimitMin, searchLimitMax); ok {
+		cfg.Service.SearchLimit = value
+	}
 }
 
 // fail записывает ошибку разбора переменной окружения.
@@ -130,6 +139,29 @@ func (e *env) intInRange(key string, minValue, maxValue int) (int, bool) {
 	}
 
 	return value, true
+}
+
+// list читает список через запятую: "ogg, .mp3, wav".
+func (e *env) list(key string) ([]string, bool) {
+	raw, ok := e.str(key)
+	if !ok {
+		return nil, false
+	}
+
+	parts := strings.Split(raw, ",")
+	items := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			items = append(items, trimmed)
+		}
+	}
+
+	if len(items) == 0 {
+		e.fail(key, raw, "список пуст: ожидаются расширения через запятую")
+		return nil, false
+	}
+
+	return items, true
 }
 
 // int64InRange читает целое число в байтах и проверяет диапазон.

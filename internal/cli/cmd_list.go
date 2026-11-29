@@ -23,7 +23,8 @@ func (a *App) listCommand() *cobra.Command {
 				return err
 			}
 
-			meetings, err := a.svc.ListMeetings(cmd.Context(), user.ID)
+			// 0 — взять предел из конфигурации (service.list_limit).
+			meetings, err := a.svc.ListMeetings(cmd.Context(), user.ID, 0)
 			if err != nil {
 				return err
 			}

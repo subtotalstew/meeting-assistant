@@ -34,7 +34,7 @@ var pollInterval = 300 * time.Millisecond
 type Service interface {
 	EnsureUser(ctx context.Context, externalID string) (domain.User, error)
 	LoadMeeting(ctx context.Context, userID uuid.UUID, path string) (domain.Meeting, error)
-	ListMeetings(ctx context.Context, userID uuid.UUID) ([]domain.MeetingItem, error)
+	ListMeetings(ctx context.Context, userID uuid.UUID, limit int) ([]domain.MeetingItem, error)
 	Status(ctx context.Context, userID, meetingID uuid.UUID) (service.MeetingStatus, error)
 	Transcription(ctx context.Context, userID, meetingID uuid.UUID) (domain.Transcription, error)
 	Summary(ctx context.Context, userID, meetingID uuid.UUID) (domain.Summary, error)

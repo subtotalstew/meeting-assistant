@@ -54,6 +54,12 @@ type fileConfig struct {
 		PollInterval *duration `yaml:"poll_interval"`
 	} `yaml:"worker"`
 
+	Service struct {
+		AllowedExtensions []string `yaml:"allowed_extensions"`
+		ListLimit         *int     `yaml:"list_limit"`
+		SearchLimit       *int     `yaml:"search_limit"`
+	} `yaml:"service"`
+
 	ShutdownTimeout *duration `yaml:"shutdown_timeout"`
 	AutoMigrate     *bool     `yaml:"auto_migrate"`
 	MaxFileSize     *int64    `yaml:"max_file_size"`
@@ -128,7 +134,49 @@ func applyFile(cfg *Config, path string) error {
 		cfg.MaxFileSize = *file.MaxFileSize
 	}
 
+	applyService(cfg, file)
+
 	return nil
+}
+
+// applyService переносит настройки сценариев.
+//
+// Ключ allowed_extensions считается заданным, даже если список пустой: иначе
+// опечатка вроде [""] или [] тихо оставляла бы значения по умолчанию,
+// а пользователь думал бы, что ограничил набор форматов. Пустой после
+// нормализации список отклоняет validate().
+func applyService(cfg *Config, file fileConfig) {
+	if file.Service.AllowedExtensions != nil {
+		cfg.Service.AllowedExtensions = normalizeExtensions(file.Service.AllowedExtensions)
+	}
+	if file.Service.ListLimit != nil {
+		cfg.Service.ListLimit = *file.Service.ListLimit
+	}
+	if file.Service.SearchLimit != nil {
+		cfg.Service.SearchLimit = *file.Service.SearchLimit
+	}
+}
+
+// normalizeExtensions приводит расширения к виду ".ogg": с точкой и в нижнем регистре.
+//
+// Точка добавляется, если её нет: пользователь пишет "ogg, mp3" и не обязан
+// помнить про точку. После нормализации validate() видит уже готовые расширения.
+func normalizeExtensions(extensions []string) []string {
+	normalized := make([]string, 0, len(extensions))
+
+	for _, extension := range extensions {
+		extension = strings.ToLower(strings.TrimSpace(extension))
+		if extension == "" {
+			continue
+		}
+		if !strings.HasPrefix(extension, ".") {
+			extension = "." + extension
+		}
+
+		normalized = append(normalized, extension)
+	}
+
+	return normalized
 }
 
 func applyDatabase(cfg *Config, file fileConfig) {

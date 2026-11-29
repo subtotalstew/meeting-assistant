@@ -215,7 +215,11 @@ func TestStatusRejectsMalformedID(t *testing.T) {
 
 func TestListRendersMeetings(t *testing.T) {
 	svc := userStub(t)
-	svc.listMeetingsFunc = func(context.Context, uuid.UUID) ([]domain.MeetingItem, error) {
+	svc.listMeetingsFunc = func(_ context.Context, _ uuid.UUID, limit int) ([]domain.MeetingItem, error) {
+		// list без аргументов берёт предел из конфигурации (0 — «по умолчанию»).
+		if limit != 0 {
+			t.Errorf("list запросил предел %d, ожидался 0 (из конфигурации)", limit)
+		}
 		return []domain.MeetingItem{
 			{
 				Meeting: domain.Meeting{
@@ -243,7 +247,7 @@ func TestListRendersMeetings(t *testing.T) {
 
 func TestListEmpty(t *testing.T) {
 	svc := userStub(t)
-	svc.listMeetingsFunc = func(context.Context, uuid.UUID) ([]domain.MeetingItem, error) {
+	svc.listMeetingsFunc = func(context.Context, uuid.UUID, int) ([]domain.MeetingItem, error) {
 		return nil, nil
 	}
 

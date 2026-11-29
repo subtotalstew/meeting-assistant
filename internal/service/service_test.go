@@ -429,11 +429,41 @@ func TestListMeetingsPassesConfiguredLimit(t *testing.T) {
 	opts := DefaultOptions()
 	opts.ListLimit = 5
 
-	if _, err := newTestService(repo, &fakeQueue{}, opts).ListMeetings(context.Background(), uuid.New()); err != nil {
+	// limit = 0 — взять предел из настроек сервиса.
+	if _, err := newTestService(repo, &fakeQueue{}, opts).ListMeetings(context.Background(), uuid.New(), 0); err != nil {
 		t.Fatalf("ListMeetings() вернул ошибку: %v", err)
 	}
 	if gotLimit != 5 {
 		t.Errorf("предел списка = %d, ожидалось 5", gotLimit)
+	}
+
+	// Явный предел больше настроенного не должен его превышать.
+	if _, err := newTestService(repo, &fakeQueue{}, opts).ListMeetings(context.Background(), uuid.New(), 1000); err != nil {
+		t.Fatalf("ListMeetings() вернул ошибку: %v", err)
+	}
+	if gotLimit != 5 {
+		t.Errorf("предел списка = %d, ожидалось ограничение из настроек 5", gotLimit)
+	}
+}
+
+// Оболочке нужна только последняя встреча: запрос идёт с пределом 1,
+// а не с весь список.
+func TestListMeetingsLatestLimit(t *testing.T) {
+	var gotLimit int
+
+	repo := &fakeRepo{
+		listMeetingsFunc: func(_ context.Context, _ uuid.UUID, limit int) ([]domain.MeetingItem, error) {
+			gotLimit = limit
+			return nil, nil
+		},
+	}
+
+	if _, err := newTestService(repo, &fakeQueue{}, DefaultOptions()).
+		ListMeetings(context.Background(), uuid.New(), LatestMeetingLimit); err != nil {
+		t.Fatalf("ListMeetings() вернул ошибку: %v", err)
+	}
+	if gotLimit != 1 {
+		t.Errorf("предел списка = %d, ожидалось 1", gotLimit)
 	}
 }
 

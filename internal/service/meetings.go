@@ -100,9 +100,19 @@ func (s *Service) LoadMeeting(ctx context.Context, userID uuid.UUID, path string
 	return meeting, nil
 }
 
+// LatestMeetingLimit — предел для «просто последняя встреча»: оболочке нужна
+// ровно одна, остальные только трафик.
+const LatestMeetingLimit = 1
+
 // ListMeetings возвращает встречи пользователя.
-func (s *Service) ListMeetings(ctx context.Context, userID uuid.UUID) ([]domain.MeetingItem, error) {
-	meetings, err := s.repo.ListMeetings(ctx, userID, s.opts.ListLimit)
+//
+// limit <= 0 — взять предел из конфигурации (service.list_limit).
+func (s *Service) ListMeetings(ctx context.Context, userID uuid.UUID, limit int) ([]domain.MeetingItem, error) {
+	if limit <= 0 || limit > s.opts.ListLimit {
+		limit = s.opts.ListLimit
+	}
+
+	meetings, err := s.repo.ListMeetings(ctx, userID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("список встреч: %w", err)
 	}

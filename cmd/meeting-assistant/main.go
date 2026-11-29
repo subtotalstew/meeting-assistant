@@ -93,6 +93,9 @@ func run() error {
 	// (load, serve). Остальным командам фоновые воркеры не нужны.
 	serviceOpts := service.DefaultOptions()
 	serviceOpts.MaxFileSize = cfg.MaxFileSize
+	serviceOpts.AllowedExtensions = cfg.Service.AllowedExtensions
+	serviceOpts.ListLimit = cfg.Service.ListLimit
+	serviceOpts.SearchLimit = cfg.Service.SearchLimit
 
 	svc := service.New(store, speechClient, llmClient, pool,
 		logging.WithComponent(logger, "service"), serviceOpts)

@@ -50,6 +50,10 @@ worker:
   queue_size: 128
   task_timeout: 5m
   poll_interval: 1s
+service:
+  allowed_extensions: [.ogg, .mp3, .wav]
+  list_limit: 30
+  search_limit: 15
 shutdown_timeout: 20s
 auto_migrate: false
 max_file_size: 1048576
@@ -108,6 +112,12 @@ func TestLoadFromFile(t *testing.T) {
 	}
 	if cfg.MaxFileSize != 1048576 {
 		t.Errorf("MaxFileSize = %d, ожидалось 1048576", cfg.MaxFileSize)
+	}
+	if cfg.Service.ListLimit != 30 || cfg.Service.SearchLimit != 15 {
+		t.Errorf("Service = %+v", cfg.Service)
+	}
+	if got := strings.Join(cfg.Service.AllowedExtensions, " "); got != ".ogg .mp3 .wav" {
+		t.Errorf("AllowedExtensions = %q", got)
 	}
 }
 
@@ -203,9 +213,31 @@ func TestFileErrors(t *testing.T) {
 			wantIn:  "logging.format",
 		},
 		{
+			name: "расширение из одних точек",
+			content: `service:
+  allowed_extensions: [".ogg", ".."]
+`,
+			wantIn: "service.allowed_extensions",
+		},
+		{
 			name:    "слишком маленький предел файла",
 			content: "max_file_size: 1024\n",
 			wantIn:  "max_file_size",
+		},
+		{
+			name:    "пустой список расширений",
+			content: "service:\n  allowed_extensions: []\n",
+			wantIn:  "service.allowed_extensions",
+		},
+		{
+			name:    "ноль в списке встреч",
+			content: "service:\n  list_limit: 0\n",
+			wantIn:  "service.list_limit",
+		},
+		{
+			name:    "опечатка в ключе service",
+			content: "service:\n  list_limits: 10\n",
+			wantIn:  "list_limits",
 		},
 		{
 			name:    "битый yaml",

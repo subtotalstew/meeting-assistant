@@ -66,6 +66,10 @@ worker:
   queue_size: 64
   task_timeout: 10m
   poll_interval: 500ms
+service:
+  allowed_extensions: [.ogg, .mp3, .wav]
+  list_limit: 100
+  search_limit: 50
 auto_migrate: true
 max_file_size: 209715200
 ```
@@ -105,6 +109,9 @@ max_file_size: 209715200
 | `TASK_TIMEOUT` | `10m` | предел на весь цикл обработки одной встречи |
 | `WORKER_POLL_INTERVAL` | `500ms` | как часто диспетчер забирает задачи из базы в простое (10ms–30s) |
 | `MAX_FILE_SIZE` | `209715200` | предел размера загружаемого файла в байтах (1 MiB–10 GiB) |
+| `ALLOWED_EXTENSIONS` | `.ogg,.mp3,.wav,.m4a,.opus,.flac,.txt` | расширения для `load` через запятую |
+| `LIST_LIMIT` | `100` | сколько встреч отдаёт `list` (1–1000) |
+| `SEARCH_LIMIT` | `50` | предел числа результатов поиска (1–1000) |
 | `TEST_DATABASE_URL` | — | база для интеграционных тестов; без неё они пропускаются |
 
 Некорректное значение — отказ стартовать с перечислением **всех** проблем сразу.

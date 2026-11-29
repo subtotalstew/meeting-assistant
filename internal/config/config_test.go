@@ -36,6 +36,9 @@ var envKeys = []string{
 	"TASK_TIMEOUT",
 	"WORKER_POLL_INTERVAL",
 	"MAX_FILE_SIZE",
+	"ALLOWED_EXTENSIONS",
+	"LIST_LIMIT",
+	"SEARCH_LIMIT",
 	"CONFIG_FILE",
 }
 
@@ -111,6 +114,12 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.MaxFileSize != defaultMaxFileSize {
 		t.Errorf("MaxFileSize = %d, ожидалось %d", cfg.MaxFileSize, defaultMaxFileSize)
 	}
+	if cfg.Service.ListLimit != defaultListLimit || cfg.Service.SearchLimit != defaultSearchLimit {
+		t.Errorf("Service = %+v", cfg.Service)
+	}
+	if strings.Join(cfg.Service.AllowedExtensions, " ") != strings.Join(defaultAllowedExtensions, " ") {
+		t.Errorf("AllowedExtensions = %v, ожидалось %v", cfg.Service.AllowedExtensions, defaultAllowedExtensions)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -140,6 +149,9 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("TASK_TIMEOUT", "5m")
 	t.Setenv("WORKER_POLL_INTERVAL", "1s")
 	t.Setenv("MAX_FILE_SIZE", "1048576")
+	t.Setenv("ALLOWED_EXTENSIONS", ".OGG, .mp3 , .wav")
+	t.Setenv("LIST_LIMIT", "42")
+	t.Setenv("SEARCH_LIMIT", "17")
 
 	cfg, err := Load()
 	if err != nil {
@@ -204,6 +216,13 @@ func TestLoadOverrides(t *testing.T) {
 	if cfg.MaxFileSize != 1048576 {
 		t.Errorf("MaxFileSize = %d, ожидалось 1048576", cfg.MaxFileSize)
 	}
+	// Расширения нормализуются: регистр приводится к нижнему, пробелы убираются.
+	if got := strings.Join(cfg.Service.AllowedExtensions, " "); got != ".ogg .mp3 .wav" {
+		t.Errorf("AllowedExtensions = %q", got)
+	}
+	if cfg.Service.ListLimit != 42 || cfg.Service.SearchLimit != 17 {
+		t.Errorf("Service = %+v", cfg.Service)
+	}
 }
 
 func TestLoadInvalid(t *testing.T) {
@@ -238,6 +257,11 @@ func TestLoadInvalid(t *testing.T) {
 		{name: "интервал опроса выше диапазона", key: "WORKER_POLL_INTERVAL", value: "1m"},
 		{name: "слишком маленький файл", key: "MAX_FILE_SIZE", value: "1024"},
 		{name: "слишком большой файл", key: "MAX_FILE_SIZE", value: "10737418241"},
+		{name: "пустой список расширений", key: "ALLOWED_EXTENSIONS", value: " , "},
+		{name: "ноль в списке встреч", key: "LIST_LIMIT", value: "0"},
+		{name: "слишком большой список встреч", key: "LIST_LIMIT", value: "5000"},
+		{name: "ноль в результатах поиска", key: "SEARCH_LIMIT", value: "0"},
+		{name: "поиск не число", key: "SEARCH_LIMIT", value: "много"},
 	}
 
 	for _, tc := range cases {

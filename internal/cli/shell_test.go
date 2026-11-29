@@ -182,7 +182,11 @@ func TestShellFallsBackToLastMeetingFromStore(t *testing.T) {
 	storedID := uuid.New()
 
 	svc := userStub(t)
-	svc.listMeetingsFunc = func(context.Context, uuid.UUID) ([]domain.MeetingItem, error) {
+	svc.listMeetingsFunc = func(_ context.Context, _ uuid.UUID, limit int) ([]domain.MeetingItem, error) {
+		// Оболочке нужна только последняя встреча.
+		if limit != service.LatestMeetingLimit {
+			t.Errorf("оболочка запросила предел %d, ожидался %d", limit, service.LatestMeetingLimit)
+		}
 		return []domain.MeetingItem{{Meeting: domain.Meeting{ID: storedID, Title: "старая встреча"}}}, nil
 	}
 
@@ -203,7 +207,7 @@ func TestShellFallsBackToLastMeetingFromStore(t *testing.T) {
 // Встреч нет вовсе: подсказка про load, а не техническая ошибка cobra.
 func TestShellWithoutAnyMeetingGivesHint(t *testing.T) {
 	svc := userStub(t)
-	svc.listMeetingsFunc = func(context.Context, uuid.UUID) ([]domain.MeetingItem, error) {
+	svc.listMeetingsFunc = func(context.Context, uuid.UUID, int) ([]domain.MeetingItem, error) {
 		return nil, nil
 	}
 

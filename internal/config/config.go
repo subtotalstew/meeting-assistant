@@ -62,7 +62,15 @@ const (
 
 	// defaultMaxFileSize — предел размера загружаемого файла, если он не задан.
 	defaultMaxFileSize = 200 << 20 // 200 MiB
+
+	// defaultListLimit — сколько встреч отдаёт list по умолчанию.
+	defaultListLimit = 100
+	// defaultSearchLimit — предел числа результатов поиска по умолчанию.
+	defaultSearchLimit = 50
 )
+
+// defaultAllowedExtensions — расширения, которые принимает load по умолчанию.
+var defaultAllowedExtensions = []string{".ogg", ".mp3", ".wav", ".m4a", ".opus", ".flac", ".txt"}
 
 // Config — полная конфигурация приложения.
 type Config struct {
@@ -71,6 +79,7 @@ type Config struct {
 	Speech          Speech
 	LLM             LLM
 	Worker          Worker
+	Service         Service
 	ShutdownTimeout time.Duration
 	AutoMigrate     bool
 	// MaxFileSize — предел размера загружаемого файла встречи в байтах.
@@ -139,6 +148,16 @@ type Worker struct {
 	PollInterval time.Duration
 }
 
+// Service — настройки прикладных сценариев.
+type Service struct {
+	// AllowedExtensions — расширения, которые принимает load.
+	AllowedExtensions []string
+	// ListLimit — сколько встреч отдавать в list.
+	ListLimit int
+	// SearchLimit — предел числа результатов поиска.
+	SearchLimit int
+}
+
 // defaults возвращает конфигурацию со значениями по умолчанию.
 func defaults() Config {
 	return Config{
@@ -177,6 +196,11 @@ func defaults() Config {
 			QueueSize:    defaultQueueSize,
 			TaskTimeout:  defaultTaskTimeout,
 			PollInterval: defaultPollInterval,
+		},
+		Service: Service{
+			AllowedExtensions: append([]string(nil), defaultAllowedExtensions...),
+			ListLimit:         defaultListLimit,
+			SearchLimit:       defaultSearchLimit,
 		},
 		ShutdownTimeout: defaultShutdownTimeout,
 		AutoMigrate:     true,
