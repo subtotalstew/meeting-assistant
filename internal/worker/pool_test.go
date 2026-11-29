@@ -176,6 +176,41 @@ func TestPoolStopInterruptsInFlightTask(t *testing.T) {
 	}
 }
 
+// Stop сбрасывает отметки inflight: задачи, оставшиеся в канале, уже никто
+// не заберёт, и висящие метки жили бы до конца процесса.
+func TestPoolStopClearsInflight(t *testing.T) {
+	// Процессор, который не берёт работу до отмены: задача останется в канале.
+	processor := &countingProcessor{delay: 5 * time.Second}
+	pool := NewPool(processor, nil, testLogger(), Config{Concurrency: 1, QueueSize: 4})
+	pool.Start(context.Background())
+
+	meetingA, meetingB := uuid.New(), uuid.New()
+	if err := pool.Enqueue(meetingA); err != nil {
+		t.Fatalf("Enqueue(A): %v", err)
+	}
+	if err := pool.Enqueue(meetingB); err != nil {
+		t.Fatalf("Enqueue(B): %v", err)
+	}
+
+	// Одна задача в работе, вторая ждёт в канале — обе с метками.
+	waitFor(t, 2*time.Second, func() bool { return pool.Active() == 1 })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	if err := pool.Stop(ctx); err != nil {
+		t.Fatalf("Stop(): %v", err)
+	}
+
+	pool.infMu.Lock()
+	remaining := len(pool.inflight)
+	pool.infMu.Unlock()
+
+	if remaining != 0 {
+		t.Fatalf("после остановки осталось меток inflight: %d", remaining)
+	}
+}
+
 // Диспетчер сам забирает задачи из базы: задача, созданная после старта пула,
 // должна быть обработана без Enqueue и без перезапуска процесса.
 func TestPoolDispatcherClaimsTasksFromStore(t *testing.T) {
