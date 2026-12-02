@@ -65,22 +65,23 @@ LIMIT $3`
 // запрос «рели» не найдёт «релиз». Подстрока закрывает этот случай, а LIMIT
 // не даёт одному запросу вытянуть все материалы пользователя.
 //
-// Длина фрагмента ($4) — параметр, а не склейка через fmt.Sprintf: SQL остаётся
+// Длина фрагмента ($3) — параметр, а не склейка через fmt.Sprintf: SQL остаётся
 // статической строкой, и случайная замена константы переменной не превратится
-// в инъекцию.
+// в инъекцию. LIMIT идёт последним ($4), потому что search дописывает его
+// в конец аргументов.
 const qSearchMeetingsSubstring = `
 SELECT m.id,
        m.title,
        m.status,
        m.created_at,
-       COALESCE(NULLIF(left(t.text, $4), ''), left(s.text, $4), '') AS snippet
+       COALESCE(NULLIF(left(t.text, $3), ''), left(s.text, $3), '') AS snippet
 FROM meetings m
 LEFT JOIN transcriptions t ON t.meeting_id = m.id
 LEFT JOIN summaries s ON s.meeting_id = m.id
 WHERE m.user_id = $1
   AND (t.text ILIKE $2 ESCAPE '\' OR s.text ILIKE $2 ESCAPE '\' OR m.title ILIKE $2 ESCAPE '\')
 ORDER BY m.created_at DESC
-LIMIT $3`
+LIMIT $4`
 
 const qInsertQuestion = `
 INSERT INTO qa_history (id, meeting_id, user_id, question, answer, created_at)
@@ -158,9 +159,10 @@ func (s *Store) SearchMeetings(ctx context.Context, userID uuid.UUID, query stri
 
 // search выполняет один из поисковых запросов и читает результат.
 //
-// limit — третий аргумент запроса (параметр $3), но внутрь SQL попадает он,
-// а не число аргументов: второй параметр у запросов разный (поисковый запрос
-// или шаблон подстроки), поэтому сигнатура не может перечислять их поимённо.
+// limit дописывается в конец args: он всегда последний параметр SQL, но его
+// номер зависит от запроса — $3 у полнотекстового и $4 у подстроки, где
+// дополнительно передаётся длина фрагмента. Поэтому сигнатура не может
+// перечислять аргументы поимённо.
 func (s *Store) search(ctx context.Context, query string, limit int, args ...any) ([]domain.SearchHit, error) {
 	rows, err := s.pool.Query(ctx, query, append(args, limit)...)
 	if err != nil {

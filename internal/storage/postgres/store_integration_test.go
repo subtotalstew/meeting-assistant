@@ -823,6 +823,49 @@ func TestIntegrationSearchFullTextAndSubstring(t *testing.T) {
 	}
 }
 
+// Подстрочный поиск передаёт в SQL два числа: длину фрагмента и LIMIT.
+// Перепутанные местами, они не ломают запрос — он просто возвращает не то
+// количество строк и режет фрагмент до limit символов. Поэтому проверяем оба
+// значения сразу.
+func TestIntegrationSubstringSearchRespectsLimit(t *testing.T) {
+	store := storeForTest(t)
+	ctx := context.Background()
+
+	user := createUser(t, store, "search-limit")
+
+	// Текст длиннее фрагмента: если длина фрагмента и LIMIT перепутаны,
+	// сниппет обрежется до limit символов.
+	text := "релиз " + strings.Repeat("бюджет ", 40)
+
+	for i := 0; i < 3; i++ {
+		meeting, _ := createMeeting(t, store, user, fmt.Sprintf("search-%d.ogg", i))
+
+		if err := store.SaveTranscription(ctx, domain.Transcription{
+			MeetingID: meeting.ID,
+			Text:      text,
+			Provider:  "mock",
+			CreatedAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("SaveTranscription: %v", err)
+		}
+	}
+
+	// Неполное слово уводит поиск в подстроку: полнотекстовый запрос
+	// не находит лексему «рели».
+	hits, err := store.SearchMeetings(ctx, user.ID, "рели", 2)
+	if err != nil {
+		t.Fatalf("SearchMeetings(рели): %v", err)
+	}
+	if len(hits) != 2 {
+		t.Fatalf("найдено %d встреч, ожидалось 2 по LIMIT", len(hits))
+	}
+
+	if got := len([]rune(hits[0].Snippet)); got != searchSnippetLen {
+		t.Errorf("фрагмент длиной %d, ожидалось %d (длина не должна зависеть от LIMIT)",
+			got, searchSnippetLen)
+	}
+}
+
 // Агрегаты считаются в базе и не смешиваются между пользователями.
 func TestIntegrationStats(t *testing.T) {
 	store := storeForTest(t)
