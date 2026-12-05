@@ -1,0 +1,89 @@
+# Пример конфигурации meeting-assistant.
+#
+# Использование:
+#   CONFIG_FILE=config.example.yaml ./bin/meeting-assistant list --user alice
+#
+# Порядок применения: значения по умолчанию -> этот файл -> переменные окружения.
+# Любая переменная окружения перекрывает значение из файла.
+
+database:
+  # Строка подключения. Пароль не попадает в логи и сообщения об ошибках.
+  dsn: postgres://meeting:meeting@localhost:5432/meeting?sslmode=disable
+  # Размер пула соединений, 1..200.
+  max_conns: 10
+  # Таймаут подключения, 100ms..1m.
+  conn_timeout: 5s
+
+logging:
+  # debug | info | warn | error
+  level: info
+  # json | text
+  format: json
+
+speech:
+  # mock | whisper
+  # mock работает без сети и моделей; whisper ходит в OpenAI-совместимый ASR.
+  provider: mock
+  # База ASR без /audio/transcriptions.
+  base_url: http://127.0.0.1:8000/v1
+  # Модель на стороне сервера (speaches / faster-whisper).
+  model: Systran/faster-whisper-large-v3
+  # Подсказка языка распознавания.
+  language: ru
+  # Таймаут одного вызова распознавания, 1s..10m.
+  timeout: 10m
+
+llm:
+  # mock | llamacpp
+  # mock работает без сети и моделей; llamacpp ходит в llama-server.
+  provider: mock
+  # База OpenAI-совместимого API без /chat/completions.
+  base_url: http://127.0.0.1:8080/v1
+  # Должно совпадать с --alias сервера.
+  model: qwen3-coder
+  # Язык ответа.
+  language: ru
+  # Температура генерации, 0..2.
+  temperature: 0.2
+  # Максимум токенов ответа, 1..8192.
+  max_tokens: 1024
+  # Бюджет промпта в токенах, 1024..131072.
+  # Должен быть больше max_tokens + 1024.
+  # llama-server запущен с --ctx-size 62000.
+  context_tokens: 60000
+  # Таймаут Summarize/Answer вместе со всеми чанками, 1s..10m.
+  timeout: 10m
+
+worker:
+  # Сколько встреч обрабатывается одновременно, 1..64.
+  # Это же число ограничивает количество горутин обработки.
+  concurrency: 4
+  # Размер буфера между диспетчером и воркерами, 1..10000.
+  # Очередь задач живёт в PostgreSQL; это только буфер в памяти процесса.
+  queue_size: 64
+  # Предел на весь цикл обработки одной встречи, 1s..1h.
+  # От него же зависит аренда: задача, висящая в processing дольше
+  # task_timeout + 1m, считается прерванной и возвращается в очередь.
+  task_timeout: 10m
+  # Как часто диспетчер забирает задачи из базы, 10ms..30s.
+  # В простое интервал нарастает вдвое до 2s, чтобы не опрашивать базу впустую.
+  poll_interval: 500ms
+
+service:
+  # Расширения, которые принимает load. Точка добавляется автоматически:
+  # "ogg" и ".ogg" равнозначны. Пустой список — ошибка конфигурации.
+  allowed_extensions: [.ogg, .mp3, .wav, .m4a, .opus, .flac, .txt]
+  # Сколько встреч отдаёт list, 1..1000.
+  list_limit: 100
+  # Предел числа результатов поиска, 1..1000.
+  search_limit: 50
+
+# Сколько ждём корректного завершения при остановке, 1s..5m.
+shutdown_timeout: 15s
+
+# Накатывать миграции при старте приложения.
+auto_migrate: true
+
+# Предел размера загружаемого файла встречи в байтах, 1 MiB..10 GiB.
+# Большие WAV-записи длинных встреч нередко занимают сотни мегабайт.
+max_file_size: 209715200
